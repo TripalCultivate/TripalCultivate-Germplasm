@@ -1158,8 +1158,8 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
             // 1. Insert our cross into the database and create the parental
             //    relationships.
             $cross_id = $this->insertAndRelateCross($cross_number, $program_id, $genus, $species, $maternal_parent, $paternal_parent);
-            // 2. Insert all cross properties (year, season, cross type,
-            //    program_id + any additional columns).
+            // 2. Insert all cross properties (year, season, cross type
+            //    + any additional columns).
             $this->insertCrossProperties($cross_id, $year, $season, $cross_type, $extra_props);
           }
           // Next line.

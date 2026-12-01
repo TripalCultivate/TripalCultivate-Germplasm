@@ -348,7 +348,6 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
 
       // @todo Check that this stock's organism is the right genus. Ask Lacey
       // for the correct query to do this.
-
       // Check that the stock is associated with the correct Program ID.
       $expected_uniquename = $expected_cross['program_id'] . ':' . $expected_cross['name'];
       $this->assertEquals(
@@ -428,9 +427,87 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
   }
 
   /**
-   * Tests the Germplasm Cross Importer run() with files that should fail.
+   * Data Provider: Scenarios to trigger exceptions in the run.
+   *
+   * @return array
+   *   Each scenario is an array with the following:
+   *   - The filename of the test file used for this scenario.
+   *   - The genus that gets selected in the form.
+   *   - The Program ID that gets selected in the form.
+   *   - An array indicating the expected results with the following keys:
+   *      - expected_message: the expected exception message for the scenario.
    */
-  public function testRunWithFailingFiles() {
+  public static function provideFailingFilesForRun() {
+    $scenarios = [];
+
+    // #0: Germplasm already exists.
+    $scenarios[] = [
+      'correct_header_preexisting_crossnum.tsv',
+      'Tripalus',
+      'Test Program',
+      [
+        'expected_message' => 'The following germplasm crosses already exist in the system: 122S. Please remove these from your file and try again.',
+      ],
+    ];
+
+    // #1: Scientific name does not exist (but genus does).
+    // #2:
+    return $scenarios;
+  }
+
+  /**
+   * Tests the Germplasm Cross Importer run() with files that should fail.
+   *
+   * @param string $filename
+   *   The filename of the test file used for this scenario.
+   * @param string $genus
+   *   The genus that gets selected in the form.
+   * @param string $program_id
+   *   The Program ID that gets selected in the form.
+   * @param array $expected_results
+   *   An array indicating the expected results with the following keys:
+   *   - expected_message: the expected exception message for the scenario.
+   *
+   * @dataProvider provideFailingFilesForRun
+   */
+  #[DataProvider('provideFailingFilesForRun')]
+  public function testRunWithFailingFiles(string $filename, string $genus, string $program_id, array $expected_results) {
+    $file = $this->createTestFile([
+      'filename' => $filename,
+      'content' => [
+        'file' => $filename,
+        'fixturepath' => $this->module_path . '/tests/src/Fixtures/CrossImporterFiles/',
+      ],
+    ]);
+
+    $run_args = [
+      'genus' => $genus,
+      'program_id' => $program_id,
+    ];
+
+    $file_details = ['fid' => $file->id()];
+
+    $exception_caught = FALSE;
+    $exception_message = 'NONE';
+    try {
+      $this->importer->createImportJob($run_args, $file_details);
+      $this->importer->prepareFiles();
+      $this->importer->run();
+    }
+    catch (\Exception $e) {
+      $exception_caught = TRUE;
+      $exception_message = $e->getMessage();
+    }
+    $this->assertTrue(
+      $exception_caught,
+      "We expected an exception to be caught for this scenario, but one wasn't thrown.",
+    );
+    $this->assertEquals(
+      $expected_results['expected_message'],
+      $exception_message,
+      'The Germplasm Cross Importer run() method threw an exception with a message that does not match what we expected.'
+    );
+
   }
 
   /**
