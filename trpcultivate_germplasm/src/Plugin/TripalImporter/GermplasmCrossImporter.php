@@ -1218,12 +1218,7 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
       'db.name' => $program_id,
     ];
     // Insert our cross. If this cross already exists, an error will be thrown.
-    try {
-      $cross_record = $this->stock_buddy->insertStock($cross_values);
-    }
-    catch (\Exception $e) {
-      throw new \Exception('ERROR: Unable to insert a cross with these values:\n' . print_r($cross_values, TRUE) . '\n');
-    }
+    $cross_record = $this->stock_buddy->insertStock($cross_values);
 
     // Relate the maternal parent to this cross.
     // Note: We are not querying the parents with a type_id since they can be of

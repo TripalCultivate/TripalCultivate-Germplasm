@@ -446,12 +446,41 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
       'Tripalus',
       'Test Program',
       [
-        'expected_message' => 'ERROR: Unable to insert a cross with these values:',
+        'expected_message' => 'ERROR:  duplicate key value violates unique constraint',
       ],
     ];
 
     // #1: Scientific name does not exist (but genus does).
-    // #2:
+    $scenarios[] = [
+      'correct_header_nonexistent_organism.tsv',
+      'Tripalus',
+      'Test Program',
+      [
+        'expected_message' => 'ChadoBuddy validateStockOrganism error, could not find an organism, but organism values were provided from the organism table:',
+      ],
+    ];
+
+    // #2: The maternal parent does not exist.
+    $scenarios[] = [
+      'correct_header_nonexistent_maternal_parent.tsv',
+      'Tripalus',
+      'Test Program',
+      [
+        'expected_message' => 'ChadoBuddy relateStock error, could not find a stock which matched the specified object values:',
+      ],
+    ];
+
+    // #3: The paternal parent does not exist.
+    $scenarios[] = [
+      'correct_header_nonexistent_paternal_parent.tsv',
+      'Tripalus',
+      'Test Program',
+      [
+        'expected_message' => 'ChadoBuddy relateStock error, could not find a stock which matched the specified object values:',
+      ],
+    ];
+
+    // #4:
     return $scenarios;
   }
 
