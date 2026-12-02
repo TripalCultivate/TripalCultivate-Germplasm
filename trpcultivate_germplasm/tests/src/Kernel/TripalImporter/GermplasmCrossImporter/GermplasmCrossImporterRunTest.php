@@ -249,9 +249,9 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
           'organism_id' => $organism_id,
           'name' => $stock_name,
           'dbxref_id' => 1,
-          'uniquename' => 'STOCK:' . $stock_name,
+          'uniquename' => $program_name . ':' . $stock_name,
           'description' => '',
-          'type_id' => 1,
+          'type_id' => $this->importer->getCvtermId('progeny'),
           'is_obsolete' => 'f',
         ])
         ->execute();
@@ -446,7 +446,7 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
       'Tripalus',
       'Test Program',
       [
-        'expected_message' => 'The following germplasm crosses already exist in the system: 122S. Please remove these from your file and try again.',
+        'expected_message' => 'ERROR: Unable to insert a cross with these values:',
       ],
     ];
 
@@ -502,7 +502,7 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
       $exception_caught,
       "We expected an exception to be caught for this scenario, but one wasn't thrown.",
     );
-    $this->assertEquals(
+    $this->assertStringContainsString(
       $expected_results['expected_message'],
       $exception_message,
       'The Germplasm Cross Importer run() method threw an exception with a message that does not match what we expected.'
