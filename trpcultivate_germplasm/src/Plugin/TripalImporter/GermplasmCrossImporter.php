@@ -503,25 +503,16 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
     // - Cross Type is a valid cross type in the database.
     $instance = $this->service_validatorPluginManager->createInstance('value_in_list');
     $instance->setIndices([$header_index['Cross Type']]);
-    // Grab the cvterm ID for 'additionalType'.
-    $additionalType_cvterm = $this->cvterm_buddy->getCvterm([
-      'cvterm.name' => 'additionalType',
-      'cv.name' => 'schema',
-      'dbxref.accession' => 'additionalType',
-    ]);
-    if (empty($additionalType_cvterm)) {
-      $this->service_Messenger->addError($this->t('The cvterm "additionalType" could not be found in the database. Please check with your administrator to ensure cross types of type "additionalType" are present in the database before importing germplasm cross data.'));
-    }
 
-    $additionalType_cvterm_id = $additionalType_cvterm[0]->getValue('cvterm.cvterm_id');
     // Grab all the valid cross types from the stockprop table. Germplasm
     // cross types such as "single" and "double" are stored in the stockprop
     // table with the type "additionalType".
     $valid_cross_types_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value'])
-      ->condition('sp.type_id', $additionalType_cvterm_id, '=')
+      ->condition('sp.type_id', $this->getCvtermId('cross_type'), '=')
       ->distinct();
     $valid_cross_types = $valid_cross_types_query->execute()->fetchCol();
+    //print_r($valid_cross_types);
     if (!$valid_cross_types) {
       $this->service_Messenger->addError($this->t('No cross types were found in the database. Please contact your administrator to add cross types to the database before importing germplasm cross data.'));
     }
@@ -657,6 +648,9 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
 
     // Get the mime type which is used to validate the file and split the rows.
     $file_mime_type = $file->getMimeType();
+
+    // Setup CV terms before configuring validators.
+    $this->setUpCvterms();
 
     // Configure the validators.
     $validators = $this->configureValidators($form_values, $file_mime_type);

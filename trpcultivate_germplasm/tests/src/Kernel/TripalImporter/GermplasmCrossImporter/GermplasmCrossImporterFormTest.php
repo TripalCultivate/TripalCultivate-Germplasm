@@ -307,12 +307,8 @@ class GermplasmCrossImporterFormTest extends ChadoTestKernelBase {
       }
     }
 
-    // Use a CVterm ChadoBuddy to get the cvterm_id for inserting Program IDs.
-    $cvterm_record = $this->cvterm_buddy->getCvterm([
-      'cv.name' => 'rdfs',
-      'cvterm.name' => 'type',
-    ]);
-    $cvterm_id = $cvterm_record[0]->getValue('cvterm.cvterm_id');
+    // Insert a Program ID.
+    $cvterm_id = $this->getCVtermID('rdfs', 'type');
     $this->assertIsNumeric($cvterm_id,
     'We were not able to get the cvterm_id we need for creating Program ID dbprop records.');
 
@@ -449,14 +445,8 @@ class GermplasmCrossImporterFormTest extends ChadoTestKernelBase {
     $this->assertIsNumeric($organism_id,
       "We were not able to create an organism for testing.");
 
-    // Use a CVterm ChadoBuddy to get the cvterm_id for inserting Program IDs.
-    $buddy_service = \Drupal::service('tripal_chado.chado_buddy');
-    $cvterm_buddy = $buddy_service->createInstance('chado_cvterm_buddy', []);
-    $cvterm_record = $cvterm_buddy->getCvterm([
-      'cv.name' => 'rdfs',
-      'cvterm.name' => 'type',
-    ]);
-    $cvterm_id = $cvterm_record[0]->getValue('cvterm.cvterm_id');
+    // Insert a Program ID.
+    $cvterm_id = $this->getCVtermID('rdfs', 'type');
     $this->assertIsNumeric($cvterm_id,
     'We were not able to get the cvterm_id we need for creating Program ID dbprop records.');
 

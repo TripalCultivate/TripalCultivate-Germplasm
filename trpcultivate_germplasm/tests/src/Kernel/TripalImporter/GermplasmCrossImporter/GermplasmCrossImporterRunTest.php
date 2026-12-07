@@ -221,7 +221,7 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
     $this->assertIsNumeric($cvterm_id,
     'We were not able to get the cvterm_id we need for creating Program ID dbprop records.');
 
-    // Use a dbxref buddy to get the db_id for inserting Program IDs.
+    // Get the db_id for inserting Program IDs.
     $program_name = 'Test Program';
     $program_record_id = $this->chado_connection->insert('1:db')
       ->fields([
@@ -480,7 +480,8 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
       ],
     ];
 
-    // #4:
+    // #4: Insert an invalid property
+
     return $scenarios;
   }
 
