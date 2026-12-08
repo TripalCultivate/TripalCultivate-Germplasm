@@ -507,13 +507,13 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
     // Grab all the valid cross types from the stockprop table. Germplasm
     // cross types such as "single" and "double" are stored in the stockprop
     // table with the type "additionalType".
+    $stockprop_cvterm_id = $this->getCvtermId('cross_type');
     $valid_cross_types_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value'])
       ->condition('sp.type_id', $this->getCvtermId('cross_type'), '=')
       ->distinct();
     $valid_cross_types = $valid_cross_types_query->execute()->fetchCol();
-    //print_r($valid_cross_types);
-    if (!$valid_cross_types) {
+    if (empty($valid_cross_types)) {
       $this->service_Messenger->addError($this->t('No cross types were found in the database. Please contact your administrator to add cross types to the database before importing germplasm cross data.'));
     }
     else {
