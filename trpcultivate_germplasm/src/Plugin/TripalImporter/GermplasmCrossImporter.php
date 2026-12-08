@@ -407,6 +407,9 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
 
     $validators = [];
 
+    // Setup CV terms before configuring validators.
+    $this->setUpCvterms();
+
     // Make the header columns into a simplified array for easy reference:
     // - Keyed by the column header name.
     // - Values are the column header's position in the $headers property (ie.
@@ -506,8 +509,7 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
 
     // Grab all the valid cross types from the stockprop table. Germplasm
     // cross types such as "single" and "double" are stored in the stockprop
-    // table with the type "additionalType".
-    $stockprop_cvterm_id = $this->getCvtermId('cross_type');
+    // table with the same type_id.
     $valid_cross_types_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value'])
       ->condition('sp.type_id', $this->getCvtermId('cross_type'), '=')
@@ -648,9 +650,6 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
 
     // Get the mime type which is used to validate the file and split the rows.
     $file_mime_type = $file->getMimeType();
-
-    // Setup CV terms before configuring validators.
-    $this->setUpCvterms();
 
     // Configure the validators.
     $validators = $this->configureValidators($form_values, $file_mime_type);

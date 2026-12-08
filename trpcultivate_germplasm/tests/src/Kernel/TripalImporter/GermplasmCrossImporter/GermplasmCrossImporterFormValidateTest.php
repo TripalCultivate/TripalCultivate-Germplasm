@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter\GermplasmCrossImporter;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
 use Drupal\Tests\trpcultivate\Traits\TripalCultivateImporterTestTrait;
@@ -51,18 +52,25 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
   ];
 
   /**
-   * Our instance of the Cross Importer for testing.
-   *
-   * @var Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter
-   */
-  protected GermplasmCrossImporter $importer;
-
-  /**
    * A Database query interface for querying Chado using Tripal DBX.
    *
    * @var \Drupal\tripal_chado\Database\ChadoConnection
    */
   protected ChadoConnection $chado_connection;
+
+  /**
+   * The config factory service.
+   *
+   * @var \Drupal\Core\Config\ConfigFactoryInterface
+   */
+  protected ConfigFactoryInterface $config_factory;
+
+  /**
+   * Our instance of the Cross Importer for testing.
+   *
+   * @var Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter
+   */
+  protected GermplasmCrossImporter $importer;
 
   /**
    * A default listing of annotations associated with our importer.
@@ -225,7 +233,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
     foreach ($parental_stocks as $stock_name) {
       $parental_stock_id = $this->chado_connection->insert('1:stock')
         ->fields([
-          'organism_id' => $organism_id,
+          'organism_id' => $organism_id_1,
           'name' => $stock_name,
           'dbxref_id' => 1,
           'uniquename' => $program_name . ':' . $stock_name,

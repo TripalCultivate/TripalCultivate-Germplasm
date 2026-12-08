@@ -2,12 +2,12 @@
 
 namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
 use Drupal\Tests\trpcultivate\Traits\TripalCultivateImporterTestTrait;
 use Drupal\Tests\user\Traits\UserCreationTrait;
 use Drupal\tripal\Services\TripalLogger;
 use Drupal\tripal_chado\Database\ChadoConnection;
-use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy;
 use Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -56,21 +56,7 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
    *
    * @var \Drupal\Core\Config\ConfigFactoryInterface
    */
-  protected $config_factory;
-
-  /**
-   * An instance of the organism Chado Buddy.
-   *
-   * @var Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoOrganismBuddy
-   */
-  protected ChadoOrganismBuddy $organism_buddy;
-
-  /**
-   * An instance of the stock Chado Buddy.
-   *
-   * @var Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy
-   */
-  protected ChadoStockBuddy $stock_buddy;
+  protected ConfigFactoryInterface $config_factory;
 
   /**
    * Our instance of the Cross Importer for testing.
@@ -481,7 +467,6 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
     ];
 
     // #4: Insert an invalid property
-
     return $scenarios;
   }
 
