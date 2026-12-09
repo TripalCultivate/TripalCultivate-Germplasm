@@ -131,8 +131,10 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       $this->definitions,
       $this->connection,
       $container->get('tripal_chado.chado_buddy'),
+      $container->get('plugin.manager.trpcultivate_validator'),
       $this->config_factory,
       $container->get('trpcultivate.template_generator'),
+      $container->get('entity_type.manager'),
       $container->get('renderer'),
       $container->get('messenger'),
       $container->get('tripal.logger'),
@@ -194,7 +196,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // We should also have our importer-specific form elements added to form!
     $this->assertArrayHasKey('instructions', $form,
       "The form should include an instructions form element.");
-    $this->assertArrayHasKey('genus_name', $form,
+    $this->assertArrayHasKey('genus', $form,
       "The form should include a genus_name form element.");
     $this->assertArrayHasKey('file', $form,
       "The form should include a file form element.");

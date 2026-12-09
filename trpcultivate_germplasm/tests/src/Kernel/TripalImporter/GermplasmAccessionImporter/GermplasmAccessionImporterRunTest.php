@@ -151,8 +151,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       $this->definitions,
       $this->connection,
       $container->get('tripal_chado.chado_buddy'),
+      $container->get('plugin.manager.trpcultivate_validator'),
       $this->config_factory,
       $container->get('trpcultivate.template_generator'),
+      $container->get('entity_type.manager'),
       $container->get('renderer'),
       $container->get('messenger'),
       $container->get('tripal.logger'),
@@ -202,7 +204,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunSimple() {
 
-    $simple_example_file = __DIR__ . '/../../../Fixtures/simple_example.txt';
+    $simple_example_file = __DIR__ . '/../../../Fixtures/simple_example.tsv';
 
     $genus = 'Tripalus';
     $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
@@ -234,11 +236,11 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     // Make sure that the stockprop and synonyms table are empty.
     $stockprop_count_query = $this->connection->select('1:stockprop', 'sp')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $stockprop_count_query, "The row count of the stockprop table is not empty, despite there be no stock properties to insert from simple_example.txt.");
+    $this->assertEquals(0, $stockprop_count_query, "The row count of the stockprop table is not empty, despite there be no stock properties to insert from simple_example.tsv.");
 
     $synonym_count_query = $this->connection->select('1:synonym', 'syn')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $synonym_count_query, "The row count of the synonym table is not empty, despite there be no syonyms to insert from simple_example.txt.");
+    $this->assertEquals(0, $synonym_count_query, "The row count of the synonym table is not empty, despite there be no syonyms to insert from simple_example.tsv.");
   }
 
   /**
@@ -249,7 +251,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunMissing() {
 
-    $problem_example_file = __DIR__ . '/../../../Fixtures/missing_required_example.txt';
+    $problem_example_file = __DIR__ . '/../../../Fixtures/missing_required_example.tsv';
 
     $genus = 'Tripalus';
     $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
@@ -270,13 +272,13 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     }
     $printed_output = ob_get_clean();
     $this->assertTrue($exception_caught, 'Did not catch exception that should have occurred due to missing required columns.');
-    $this->assertStringContainsString('Column 2 is required and cannot be empty for line # 7', $printed_output, "Did not get the expected output regarding line #7 when running the run() method on missing_required_example.txt.");
-    $this->assertStringContainsString('Insufficient number of columns detected (<4) for line # 8', $printed_output, "Did not get the expected output regarding line #8 when running the run() method on missing_required_example.txt.");
+    $this->assertStringContainsString('Column 2 is required and cannot be empty for line # 7', $printed_output, "Did not get the expected output regarding line #7 when running the run() method on missing_required_example.tsv.");
+    $this->assertStringContainsString('Insufficient number of columns detected (<4) for line # 8', $printed_output, "Did not get the expected output regarding line #8 when running the run() method on missing_required_example.tsv.");
 
     // Double check that neither germplasm made it to the database.
     $stock_count_query = $this->connection->select('1:stock', 's')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $stock_count_query, "The row count of the stock table is not empty, despite expecting to skip stocks in missing_required_example.txt.");
+    $this->assertEquals(0, $stock_count_query, "The row count of the stock table is not empty, despite expecting to skip stocks in missing_required_example.tsv.");
   }
 
   /**
@@ -287,7 +289,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunComplex() {
 
-    $complex_example_file = __DIR__ . '/../../../Fixtures/props_syns_example.txt';
+    $complex_example_file = __DIR__ . '/../../../Fixtures/props_syns_example.tsv';
 
     $genus = 'Tripalus';
     $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
@@ -315,7 +317,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     ob_start();
     tripal_run_importer_run($this->importer, $this->logger);
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('Inserting "Test5".Synonym "synonym1" was not found in the stock table, so no stock_relationship was made with stock ID "2".Synonym "synonym3" was not found in the stock table, so no stock_relationship was made with stock ID "2".', $printed_output, "Did not get the expected output regarding synonyms when running the run() method on props_syns_example.txt.");
+    $this->assertStringContainsString('Inserting "Test5".Synonym "synonym1" was not found in the stock table, so no stock_relationship was made with stock ID "2".Synonym "synonym3" was not found in the stock table, so no stock_relationship was made with stock ID "2".', $printed_output, "Did not get the expected output regarding synonyms when running the run() method on props_syns_example.tsv.");
 
     // --------------------------------------------------------------------
     // 2. Check that the stock properties inserted correctly
@@ -378,7 +380,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   public function testGermplasmAccessionImporterRunIncomplete() {
 
     // Test for a non-existant file.
-    $non_existant_file = __DIR__ . '/does_not_exist.txt';
+    $non_existant_file = __DIR__ . '/does_not_exist.tsv';
 
     $genus = 'Sally';
     $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
@@ -394,10 +396,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     catch (\Exception $e) {
       $exception_caught = TRUE;
     }
-    $this->assertStringContainsString("File does not exist:", $e->getMessage(), "Expected an exception message that file \"does_not_exist.txt\", does not, in fact, exist.");
+    $this->assertStringContainsString("File does not exist:", $e->getMessage(), "Expected an exception message that file \"does_not_exist.tsv\", does not, in fact, exist.");
     $this->assertTrue($exception_caught, "Did not catch exception for a non-existant file as input.");
 
-    $incomplete_example_file = __DIR__ . '/../../../Fixtures/incomplete_example.txt';
+    $incomplete_example_file = __DIR__ . '/../../../Fixtures/incomplete_example.tsv';
 
     // Test for a non-existant organism.
     $genus = 'Sally';
@@ -416,12 +418,12 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       $exception_caught = TRUE;
     }
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('The genus "Tripalus" from the scientific name "Tripalus databasica subspecies chadoii" does not match the selected genus "Sally".', $printed_output, "Expected an error that an organism in the file 'incomplete_example.txt' could not be found in the database.");
+    $this->assertStringContainsString('The genus "Tripalus" from the scientific name "Tripalus databasica subspecies chadoii" does not match the selected genus "Sally".', $printed_output, "Expected an error that an organism in the file 'incomplete_example.tsv' could not be found in the database.");
     $this->assertTrue($exception_caught, "Did not catch exception for trying to insert germplasm with a non-existant organism.");
 
     // Test for existing organism, but try to enter 2 germplasm with the same
     // name but separate accession numbers.
-    // Note: File used is still incomplete_example.txt.
+    // Note: File used is still incomplete_example.tsv.
     $genus = 'Tripalus';
     $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
 
@@ -437,7 +439,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       $exception_caught = TRUE;
     }
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('A stock already exists for accession "T1" but with a germplasm name of "Test1" which does not match the input file.', $printed_output, "Expected an error that a stock accession 'T1' already exists in the file 'incomplete_example.txt'");
+    $this->assertStringContainsString('A stock already exists for accession "T1" but with a germplasm name of "Test1" which does not match the input file.', $printed_output, "Expected an error that a stock accession 'T1' already exists in the file 'incomplete_example.tsv'");
     $this->assertTrue($exception_caught, "Did not catch exception for trying to insert duplicate stock accession numbers.");
 
     // Now query stock table to ensure the database transaction was
