@@ -510,6 +510,9 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
     // Grab all the valid cross types from the stockprop table. Germplasm
     // cross types such as "single" and "double" are stored in the stockprop
     // table with the same type_id.
+    // @todo This is currently pulling nothing in the ValidateForm tests. Need
+    // to fix that issue but also, what do we do when there are no cross types
+    // in the database yet? Or if we want to allow the user to add a new one?
     $valid_cross_types_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value'])
       ->condition('sp.type_id', $this->getCvtermId('cross_type'), '=')
@@ -1291,10 +1294,10 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
 
     foreach ($property_values as $property => $values) {
       try {
-        $property_buddy_record = $property_buddy->insertProperty('stock', $cross_id, $values);
+        $property_buddy->insertProperty('stock', $cross_id, $values);
       }
       catch (\Exception $e) {
-        throw new \Exception('ERROR: Unable to insert a property for cross ID ' . $cross_id . ' with these values:\n' . print_r($values, TRUE) . '\n');
+        throw new \Exception('ERROR: Unable to insert a "' . $property . '" property for cross ID ' . $cross_id . ' with these values:\n' . print_r($values, TRUE) . '\n');
       }
     }
   }

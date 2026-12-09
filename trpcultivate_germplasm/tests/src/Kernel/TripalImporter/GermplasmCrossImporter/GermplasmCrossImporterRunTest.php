@@ -97,6 +97,15 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
   private string $module_path;
 
   /**
+   * An array of parental stock IDs that get created in setUp().
+   *
+   * The key is the stock name, the value is the stock_id in chado.stock.
+   *
+   * @var array
+   */
+  protected array $parental_stock_ids = [];
+
+  /**
    * {@inheritDoc}
    */
   protected function setUp(): void {
@@ -242,6 +251,8 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
         ])
         ->execute();
       $this->assertIsNumeric($parental_stock_id, 'We were not able to create the parental stock "' . $stock_name . '" for testing.');
+      // Save the parental stock IDs for one of the tests.
+      $this->parental_stock_ids[$stock_name] = $parental_stock_id;
 
       // Insert the cross type as a stockprop record.
       $stockprop_id = $this->chado_connection->insert('1:stockprop')
@@ -466,7 +477,6 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
       ],
     ];
 
-    // #4: Insert an invalid property
     return $scenarios;
   }
 
@@ -501,6 +511,84 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
     ];
 
     $file_details = ['fid' => $file->id()];
+
+    $exception_caught = FALSE;
+    $exception_message = 'NONE';
+    try {
+      $this->importer->createImportJob($run_args, $file_details);
+      $this->importer->prepareFiles();
+      $this->importer->run();
+    }
+    catch (\Exception $e) {
+      $exception_caught = TRUE;
+      $exception_message = $e->getMessage();
+    }
+    $this->assertTrue(
+      $exception_caught,
+      "We expected an exception to be caught for this scenario, but one wasn't thrown.",
+    );
+    $this->assertStringContainsString(
+      $expected_results['expected_message'],
+      $exception_message,
+      'The Germplasm Cross Importer run() method threw an exception with a message that does not match what we expected.'
+    );
+
+  }
+
+  /**
+   * Tests the run() with pre-existing parental relationships.
+   *
+   * Parental relationships are manually inserted into the database before the
+   * cross is imported - this should trigger an exception within the run.
+   */
+  public function testRunWithPreexistingParentalRelationships() {
+
+    $filename = 'crosses_simple.tsv';
+    $file = $this->createTestFile([
+      'filename' => $filename,
+      'content' => [
+        'file' => $filename,
+        'fixturepath' => $this->module_path . '/tests/src/Fixtures/CrossImporterFiles/',
+      ],
+    ]);
+
+    $run_args = [
+      'genus' => 'Tripalus',
+      'program_id' => 'Test Program',
+    ];
+
+    $file_details = ['fid' => $file->id()];
+
+    // Insert a stock in order to create our parental relationships with it.
+    $this->chado_connection->insert('1:stock')
+      ->fields([
+        'organism_id' => 1,
+        'name' => 'Shadow Stock',
+        'dbxref_id' => 1,
+        'uniquename' => 'Test Program:Shadow Stock',
+        'description' => '',
+        'type_id' => $this->importer->getCvtermId('progeny'),
+        'is_obsolete' => 'f',
+      ])
+      ->execute();
+
+    // Create the parental relationships before the progeny even exists.
+    // Since we created 3 parents in setUp(), our first cross should be the 4th
+    // germplasm created.
+    $this->chado_connection->insert('1:stock_relationship')
+      ->fields([
+        'subject_id' => 4,
+        'object_id' => $this->parental_stock_ids['121S'],
+        'type_id' => $this->importer->getCvtermId('maternal_parent'),
+      ])
+      ->execute();
+    $this->chado_connection->insert('1:stock_relationship')
+      ->fields([
+        'subject_id' => 4,
+        'object_id' => $this->parental_stock_ids['122S'],
+        'type_id' => $this->importer->getCvtermId('paternal_parent'),
+      ])
+      ->execute();
 
     $exception_caught = FALSE;
     $exception_message = 'NONE';
