@@ -8,8 +8,6 @@ use Drupal\Tests\trpcultivate\Traits\TripalCultivateImporterTestTrait;
 use Drupal\Tests\user\Traits\UserCreationTrait;
 use Drupal\tripal\Services\TripalLogger;
 use Drupal\tripal_chado\Database\ChadoConnection;
-use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoCvtermBuddy;
-use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -57,20 +55,6 @@ class GermplasmCrossImporterFormTest extends ChadoTestKernelBase {
    * @var \Drupal\tripal_chado\Database\ChadoConnection
    */
   protected ChadoConnection $chado_connection;
-
-  /**
-   * An instance of the ChadoCvtermBuddy.
-   *
-   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoCvtermBuddy
-   */
-  protected ChadoCvtermBuddy $cvterm_buddy;
-
-  /**
-   * An instance of the ChadoDbxrefBuddy.
-   *
-   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy
-   */
-  protected ChadoDbxrefBuddy $dbxref_buddy;
 
   /**
    * A default listing of annotations associated with our importer.
@@ -146,11 +130,6 @@ class GermplasmCrossImporterFormTest extends ChadoTestKernelBase {
     $this->module_path = $this->container->get('module_handler')
       ->getModule('trpcultivate_germplasm')
       ->getPath();
-
-    // Setup our ChadoBuddies.
-    $buddy_service = \Drupal::service('tripal_chado.chado_buddy');
-    $this->cvterm_buddy = $buddy_service->createInstance('chado_cvterm_buddy', []);
-    $this->dbxref_buddy = $buddy_service->createInstance('chado_dbxref_buddy', []);
   }
 
   /**
@@ -316,10 +295,11 @@ class GermplasmCrossImporterFormTest extends ChadoTestKernelBase {
     if ($programs['programs']) {
       foreach ($programs['programs'] as $program) {
         // Create the db record for this Program ID.
-        $program_record = $this->dbxref_buddy->insertDb([
-          'db.name' => $program['name'],
-        ]);
-        $program_record_id = $program_record->getValue('db.db_id');
+        $program_record_id = $this->chado_connection->insert('1:db')
+          ->fields([
+            'name' => $program['name'],
+          ])
+          ->execute();
         $this->assertIsNumeric($program_record_id,
           'We were not able to create the program "' . $program['name'] . '" in the db table for testing.');
         // Create the dbprop record and link it to the db record.
