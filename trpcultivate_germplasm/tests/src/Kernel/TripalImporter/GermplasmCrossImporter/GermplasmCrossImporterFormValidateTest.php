@@ -2,12 +2,14 @@
 
 namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter\GermplasmCrossImporter;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
 use Drupal\Tests\trpcultivate\Traits\TripalCultivateImporterTestTrait;
 use Drupal\Tests\user\Traits\UserCreationTrait;
 use Drupal\tripal\Services\TripalLogger;
 use Drupal\tripal_chado\Database\ChadoConnection;
+use Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -50,18 +52,25 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
   ];
 
   /**
-   * Our instance of the Cross Importer for testing.
-   *
-   * @var Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter
-   */
-  protected GermplasmCrossImporter $importer;
-
-  /**
    * A Database query interface for querying Chado using Tripal DBX.
    *
    * @var \Drupal\tripal_chado\Database\ChadoConnection
    */
   protected ChadoConnection $chado_connection;
+
+  /**
+   * The config factory service.
+   *
+   * @var \Drupal\Core\Config\ConfigFactoryInterface
+   */
+  protected ConfigFactoryInterface $config_factory;
+
+  /**
+   * Our instance of the Cross Importer for testing.
+   *
+   * @var Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmCrossImporter
+   */
+  protected GermplasmCrossImporter $importer;
 
   /**
    * A default listing of annotations associated with our importer.
@@ -109,16 +118,12 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
     // Ensure we can access file_managed related functionality from Drupal.
     // ... users need access to system.action config?
     $this->installConfig(['system', 'trpcultivate_germplasm', 'trpcultivate']);
-    // ... managed files are associated with a user.
-    $this->installEntitySchema('user');
-    // ... Finally the file module + tables itself.
-    $this->installEntitySchema('file');
-    $this->installSchema('file', ['file_usage']);
-    $this->installSchema('tripal_chado', ['tripal_custom_tables']);
-    // Ensure we have our tripal import tables.
-    $this->installSchema('tripal', ['tripal_import', 'tripal_jobs']);
-    // Create and log-in a user.
+    $this->installSchema('tripal_chado', ['tripal_cv_obo', 'tripal_custom_tables', 'tripal_mviews']);
+    $this->prepareEnvironment(['TripalTerm', 'TripalImporter']);
     $this->setUpCurrentUser();
+    // We need to add the cv/db materialized views for OboImporter:postRun().
+    $this->populateMviewSql();
+    $this->container->get('trpcultivate_germplasm.setup_module')->installTerms();
 
     // We need to mock the logger to test the progress reporting.
     $container = \Drupal::getContainer();
@@ -137,6 +142,44 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
     $this->module_path = $this->container->get('module_handler')
       ->getModule('trpcultivate_germplasm')
       ->getPath();
+
+    $buddy_manager = $container->get('tripal_chado.chado_buddy');
+    $this->config_factory = \Drupal::configFactory();
+
+    $this->importer = new GermplasmCrossImporter(
+      [],
+      'trpcultivate-germplasm-cross-importer',
+      $this->definitions,
+      $this->chado_connection,
+      $buddy_manager,
+      $this->config_factory,
+      $container->get('plugin.manager.trpcultivate_validator'),
+      $container->get('trpcultivate.template_generator'),
+      $container->get('entity_type.manager'),
+      $container->get('renderer'),
+      $container->get('messenger'),
+      $container->get('tripal.logger'),
+      $container->get('tripal.fileretriever'),
+      $container->get('tripal.backend_publish'),
+    );
+
+    // Configure only the cvterms that we need.
+    $cvterm_values = [
+      'progeny' => [
+        'cvterm.name' => 'progeny',
+        'db.name' => 'PBO',
+        'dbxref.accession' => '0000065',
+      ],
+      'cross_type' => [
+        'cvterm.name' => 'additionalType',
+        'db.name' => 'schema',
+        'dbxref.accession' => 'additionalType',
+      ],
+    ];
+    foreach ($cvterm_values as $cvterm => $values) {
+      $cvterm_id = $this->getCVtermID($values['db.name'], $values['dbxref.accession']);
+      $this->importer->setCvtermId($cvterm, $cvterm_id);
+    }
 
     // Insert our valid organisms.
     $organism_id_1 = $this->chado_connection->insert('1:organism')
@@ -157,24 +200,18 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
     $this->assertIsNumeric($organism_id_2,
       "We were not able to create an organism for testing.");
 
-    // Use a CVterm ChadoBuddy to get the cvterm_id for inserting Program IDs.
-    $buddy_service = \Drupal::service('tripal_chado.chado_buddy');
-    $cvterm_buddy = $buddy_service->createInstance('chado_cvterm_buddy', []);
-    $cvterm_record = $cvterm_buddy->getCvterm([
-      'cv.name' => 'rdfs',
-      'cvterm.name' => 'type',
-    ]);
-    $cvterm_id = $cvterm_record[0]->getValue('cvterm.cvterm_id');
+    // Insert a Program ID.
+    $cvterm_id = $this->getCVtermID('rdfs', 'type');
     $this->assertIsNumeric($cvterm_id,
     'We were not able to get the cvterm_id we need for creating Program ID dbprop records.');
 
-    // Use a dbxref buddy to get the db_id for inserting Program IDs.
+    // Get the db_id for inserting Program IDs.
     $program_name = 'Test Program';
-    $dbxref_buddy = $buddy_service->createInstance('chado_dbxref_buddy', []);
-    $program_record = $dbxref_buddy->insertDb([
-      'db.name' => $program_name,
-    ]);
-    $program_record_id = $program_record->getValue('db.db_id');
+    $program_record_id = $this->chado_connection->insert('1:db')
+      ->fields([
+        'name' => $program_name,
+      ])
+      ->execute();
     $this->assertIsNumeric($program_record_id,
       'We were not able to create the program "' . $program_name . '" in the db table for testing.');
     // Create the dbprop record and link it to the db record.
@@ -186,54 +223,37 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
       ])
       ->execute();
     $this->assertIsNumeric($dbprop_id,
-          'We were not able to create the dbprop record for program "' . $program_name . '" for testing.');
+      'We were not able to create the dbprop record for program "' . $program_name . '" for testing.');
 
     // Insert test germplasm for Maternal Parent and Paternal Parent columns.
     // 121S and 122S appear as the value of both Maternal Germplasm and Paternal
     // Germplasm column-row combinations in the file:
     // correct_header_invalid_season.tsv.
-    $stock_buddy = $buddy_service->createInstance('chado_stock_buddy', []);
-    $maternal_stock = $stock_buddy->insertStock([
-      'stock.organism_id' => $organism_id_1,
-      'stock.name' => '121S',
-      'stock.dbxref_id' => 1,
-      'stock.uniquename' => 'STOCK:121S',
-      'stock.description' => '',
-      'stock.type_id' => 1,
-      'stock.is_obsolete' => 'f',
-    ]);
+    $parental_stocks = ['121S', '122S'];
+    foreach ($parental_stocks as $stock_name) {
+      $parental_stock_id = $this->chado_connection->insert('1:stock')
+        ->fields([
+          'organism_id' => $organism_id_1,
+          'name' => $stock_name,
+          'dbxref_id' => 1,
+          'uniquename' => $program_name . ':' . $stock_name,
+          'description' => '',
+          'type_id' => $this->importer->getCvtermId('progeny'),
+          'is_obsolete' => 'f',
+        ])
+        ->execute();
+      $this->assertIsNumeric($parental_stock_id, 'We were not able to create the parental stock "' . $stock_name . '" for testing.');
 
-    $paternal_stock = $stock_buddy->insertStock([
-      'stock.organism_id' => $organism_id_1,
-      'stock.name' => '122S',
-      'stock.dbxref_id' => 1,
-      'stock.uniquename' => 'STOCK:122S',
-      'stock.description' => '',
-      'stock.type_id' => 1,
-      'stock.is_obsolete' => 'f',
-    ]);
-
-    // Insert a cross type for the Maternal and Paternal parents.
-    $additionalType_cvterm = $cvterm_buddy->getCvterm([
-      'cvterm.name' => 'additionalType',
-      'cv.name' => 'schema',
-      'dbxref.accession' => 'additionalType',
-    ]);
-    $additionalType_cvterm_id = $additionalType_cvterm[0]->getValue('cvterm.cvterm_id');
-    $this->chado_connection->insert('1:stockprop')
-      ->fields([
-        'stock_id' => $maternal_stock->getValue('stock.stock_id'),
-        'type_id' => $additionalType_cvterm_id,
-        'value' => 'single',
-      ])
-      ->execute();
-    $this->chado_connection->insert('1:stockprop')
-      ->fields([
-        'stock_id' => $paternal_stock->getValue('stock.stock_id'),
-        'type_id' => $additionalType_cvterm_id,
-        'value' => 'single',
-      ])
-      ->execute();
+      // Insert the cross type as a stockprop record.
+      $stockprop_id = $this->chado_connection->insert('1:stockprop')
+        ->fields([
+          'stock_id' => $parental_stock_id,
+          'type_id' => $this->importer->getCvtermId('cross_type'),
+          'value' => 'single',
+        ])
+        ->execute();
+      $this->assertIsNumeric($stockprop_id, 'We were not able to create the stockprop record for cross_type for parental stock "' . $stock_name . '" for testing.');
+    }
   }
 
   /**
@@ -737,6 +757,50 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         $e->getMessage(),
         'We expected an exception to be thrown when no genus is selected.'
       );
+    }
+  }
+
+  /**
+   * Sets up the two materialized views needed for the importer.
+   *
+   * The mviews are populated when the importer postRun() is called.
+   */
+  protected function populateMviewSql() {
+    $records = [
+      0 => [
+        'mview_id' => 1,
+        'table_id' => 1,
+        'name' => 'cv_root_mview',
+        'query' => 'SELECT DISTINCT CVT.name, CVT.cvterm_id, CV.cv_id, CV.name FROM cvterm CVT
+          LEFT JOIN cvterm_relationship CVTR ON CVT.cvterm_id = CVTR.subject_id
+          INNER JOIN cvterm_relationship CVTR2 ON CVT.cvterm_id = CVTR2.object_id
+          INNER JOIN cv CV on CV.cv_id = CVT.cv_id
+          WHERE CVTR.subject_id is NULL and CVT.is_relationshiptype = 0 and CVT.is_obsolete = 0',
+        'last_update' => 1234567890,
+        'status' => 'test',
+        'comment' => 'test',
+      ],
+      1 => [
+        'mview_id' => 2,
+        'table_id' => 2,
+        'name' => 'db2cv_mview',
+        'query' => 'SELECT DISTINCT CV.cv_id, CV.name as cvname, DB.db_id, DB.name as dbname, COUNT(CVT.cvterm_id) as num_terms FROM cv CV
+          INNER JOIN cvterm CVT on CVT.cv_id = CV.cv_id
+          INNER JOIN dbxref DBX on DBX.dbxref_id = CVT.dbxref_id
+          INNER JOIN db DB on DB.db_id = DBX.db_id
+          WHERE CVT.is_relationshiptype = 0 and CVT.is_obsolete = 0
+          GROUP BY CV.cv_id, CV.name, DB.db_id, DB.name ORDER BY DB.name',
+        'last_update' => 1234567890,
+        'status' => 'test',
+        'comment' => 'test',
+      ],
+    ];
+
+    foreach ($records as $record) {
+      $query = $this->container->get('database')->insert('tripal_mviews');
+      $query->fields($record);
+      $mview_id = $query->execute();
+      $this->assertEquals($record['mview_id'], $mview_id, 'Prepared MView record not added.');
     }
   }
 
