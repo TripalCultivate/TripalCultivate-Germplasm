@@ -804,7 +804,7 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
         'details' => '',
       ],
       'valid_organism' => [
-        'title' => 'Organism(s) exist(s) in the database',
+        'title' => 'Missing organism(s) in the database',
         'status' => 'todo',
         'details' => '',
       ],
