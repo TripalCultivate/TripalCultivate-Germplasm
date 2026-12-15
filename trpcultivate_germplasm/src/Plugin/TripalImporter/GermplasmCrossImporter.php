@@ -200,14 +200,17 @@ class GermplasmCrossImporter extends ChadoImporterBase implements ContainerFacto
    * List of cvterms needed by this importer.
    *
    * @var array
+   *   An associative array where the key is the name of the cvterm as it
+   *   appears in the config settings.yml and the value is the cvterm_id.
+   *   If the value is NULL, then it has not been set yet.
    */
   protected array $cvterms = [
-    'progeny',
-    'maternal_parent',
-    'paternal_parent',
-    'crossing_block_year',
-    'crossing_block_season',
-    'cross_type',
+    'progeny' => NULL,
+    'maternal_parent' => NULL,
+    'paternal_parent' => NULL,
+    'crossing_block_year' => NULL,
+    'crossing_block_season' => NULL,
+    'cross_type' => NULL,
   ];
 
   /**
