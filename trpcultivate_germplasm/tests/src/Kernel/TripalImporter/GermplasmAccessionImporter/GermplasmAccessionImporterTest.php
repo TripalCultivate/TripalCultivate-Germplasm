@@ -4,6 +4,7 @@ namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter;
 
 use Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmAccessionImporter;
 use Drupal\tripal\Services\TripalLogger;
+use Drupal\tripal_chado\Database\ChadoConnection;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
 use Drupal\Tests\trpcultivate_germplasm\Traits\GermplasmAccessionImporterTestTrait;
 use PHPUnit\Framework\Attributes\Group;
@@ -57,9 +58,9 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
   /**
    * The database connection to the test Chado schema.
    *
-   * @var \Drupal\Core\Database\Connection
+   * @var \Drupal\tripal_chado\Database\ChadoConnection
    */
-  protected $connection;
+  protected ChadoConnection $chado_connection;
 
   /**
    * The importer plugin definitions.
@@ -95,7 +96,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     \Drupal::state()->set('is_a_test_environment', TRUE);
 
     // Open connection to Chado.
-    $this->connection = $this->getTestSchema(ChadoTestKernelBase::PREPARE_TEST_CHADO);
+    $this->chado_connection = $this->getTestSchema(ChadoTestKernelBase::PREPARE_TEST_CHADO);
 
     // Ensure we can access file_managed related functionality from Drupal.
     // ... users need access to system.action config?
@@ -129,7 +130,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       [],
       'trpcultivate-germplasm-accession',
       $this->definitions,
-      $this->connection,
+      $this->chado_connection,
       $container->get('tripal_chado.chado_buddy'),
       $container->get('plugin.manager.trpcultivate_validator'),
       $this->config_factory,
@@ -215,7 +216,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert an organism.
     $subtaxa_cvterm_id = $this->getCVtermID('TAXRANK', '0000023');
 
-    $organism_id = $this->connection->insert('1:organism')
+    $organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -249,7 +250,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert an organism.
     $subtaxa_cvterm_id = $this->getCVtermID('TAXRANK', '0000023');
 
-    $organism_id = $this->connection->insert('1:organism')
+    $organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -259,7 +260,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       ->execute();
 
     // Insert a stock.
-    $stock_id = $this->connection->insert('1:stock')
+    $stock_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => 'stock1',
@@ -279,7 +280,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->assertEquals('Inserting "stock2".', $printed_output,
       "Did not get the expected notice message when inserting a new stock.");
 
-    $stock2_query = $this->connection->select('1:stock', 's')
+    $stock2_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['stock_id'])
       ->condition('organism_id', $organism_id, '=')
       ->condition('name', 'stock2', '=')
@@ -299,7 +300,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
 
     // Now test for multiple stocks with the same name and accession, but
     // different type_id.
-    $stock_id = $this->connection->insert('1:stock')
+    $stock_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => 'stock1',
@@ -323,7 +324,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert an organism.
     $subtaxa_cvterm_id = $this->getCVtermID('TAXRANK', '0000023');
 
-    $organism_id = $this->connection->insert('1:organism')
+    $organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -335,7 +336,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert a stock.
     $accession = 'TEST:1';
 
-    $stock_id = $this->connection->insert('1:stock')
+    $stock_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => 'stock1',
@@ -352,7 +353,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       "Did not get the expected error message when looking up an external database that does not yet exist.");
 
     // Verify that the stock has an empty dbxref_id.
-    $empty_stock_query = $this->connection->select('1:stock', 's')
+    $empty_stock_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['dbxref_id']);
     $empty_stock_query->condition('s.stock_id', $stock_id, '=');
     $empty_stock_record = $empty_stock_query->execute()->fetchAll();
@@ -360,7 +361,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->assertEmpty($empty_stock_record[0]->dbxref_id, "The stock just inserted (stock1) already has a dbxref_id.");
 
     // Now add an external db.
-    $db_id = $this->connection->insert('1:db')
+    $db_id = $this->chado_connection->insert('1:db')
       ->fields([
         'name' => 'Test DB',
       ])
@@ -371,7 +372,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $round_one_dbxref = $this->importer->getDbxrefId('Test DB', $stock_id, $accession);
 
     // Check that the dbxref was inserted successfully.
-    $r1_dbx_query = $this->connection->select('1:dbxref', 'dbx')
+    $r1_dbx_query = $this->chado_connection->select('1:dbxref', 'dbx')
       ->fields('dbx', ['dbxref_id']);
     $r1_dbx_query->condition('dbx.accession', $accession, '=')
       ->condition('dbx.db_id', $db_id, '=');
@@ -380,7 +381,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->assertEquals($round_one_dbxref, $r1_dbx_record[0]->dbxref_id, "The dbxref_id that was inserted does not match what was queried.");
 
     // Check that the stock was updated successfully.
-    $updated_stock_query = $this->connection->select('1:stock', 's')
+    $updated_stock_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['dbxref_id']);
     $updated_stock_query->condition('s.stock_id', $stock_id, '=');
     $updated_stock_record = $updated_stock_query->execute()->fetchAll();
@@ -394,7 +395,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $round_two_dbxref = $this->importer->getDbxrefId('Test DB', $stock_id, $accession);
 
     // Check that the dbxref was selected successfully.
-    $r2_dbx_query = $this->connection->select('1:dbxref', 'dbx')
+    $r2_dbx_query = $this->chado_connection->select('1:dbxref', 'dbx')
       ->fields('dbx', ['dbxref_id']);
     $r2_dbx_query->condition('dbx.accession', $accession, '=')
       ->condition('dbx.db_id', $db_id, '=');
@@ -403,7 +404,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->assertEquals($round_two_dbxref, $r2_dbx_record[0]->dbxref_id, "The dbxref_id has changed unexpectedly in round 2.");
 
     // Check that the stock was updated successfully.
-    $r2_updated_stock_query = $this->connection->select('1:stock', 's')
+    $r2_updated_stock_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['dbxref_id']);
     $r2_updated_stock_query->condition('s.stock_id', $stock_id, '=');
     $r2_updated_stock_record = $r2_updated_stock_query->execute()->fetchAll();
@@ -412,13 +413,13 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // ---------------------------------------------------------------------
     // Manually insert a dbxref with the same accession but a different db_id
     $second_db_name = 'Second Test DB';
-    $second_db_id = $this->connection->insert('1:db')
+    $second_db_id = $this->chado_connection->insert('1:db')
       ->fields([
         'name' => $second_db_name,
       ])
       ->execute();
 
-    $this->connection->insert('1:dbxref')
+    $this->chado_connection->insert('1:dbxref')
       ->fields([
         'db_id' => $second_db_id,
         'accession' => $accession,
@@ -440,7 +441,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert an organism.
     $subtaxa_cvterm_id = $this->getCVtermID('TAXRANK', '0000023');
 
-    $organism_id = $this->connection->insert('1:organism')
+    $organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -450,7 +451,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       ->execute();
 
     // Insert a stock.
-    $stock_id = $this->connection->insert('1:stock')
+    $stock_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => 'stock1',
@@ -472,11 +473,11 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
 
     // "Load" our empty values and check that the stockprop table is empty
     // before and after
-    $sp_initial_count = $this->connection->select('1:stockprop', 'sp')
+    $sp_initial_count = $this->chado_connection->select('1:stockprop', 'sp')
       ->condition('sp.stock_id', $stock_id, '=')
       ->countQuery()->execute()->fetchField();
     $this->importer->loadStockProperties($stock_id, $stock_empty_props);
-    $sp_empty_count = $this->connection->select('1:stockprop', 'sp')
+    $sp_empty_count = $this->chado_connection->select('1:stockprop', 'sp')
       ->condition('sp.stock_id', $stock_id, '=')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals($sp_initial_count, $sp_empty_count, "The row count of the stockprop table before and after inserting empty values is not the same.");
@@ -493,13 +494,13 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $stock_prop_count = count($stock_props);
 
     $this->importer->loadStockProperties($stock_id, $stock_props);
-    $sp_six_count = $this->connection->select('1:stockprop', 'sp')
+    $sp_six_count = $this->chado_connection->select('1:stockprop', 'sp')
       ->condition('sp.stock_id', $stock_id, '=')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals($sp_six_count, $stock_prop_count, "The row count of the stockprop table after inserting 6 values is not correct.");
 
     // Select a random property to see if it inserted correctly.
-    $sp_six_institute_name = $this->connection->select('1:stockprop', 'sp')
+    $sp_six_institute_name = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value'])
       ->condition('sp.stock_id', $stock_id, '=')
       ->condition('sp.type_id', 11, '=');
@@ -520,13 +521,13 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $total_expected_sp_count = $sp_six_count + $new_sp_count - 1;
 
     $this->importer->loadStockProperties($stock_id, $new_stock_props);
-    $sp_eight_count = $this->connection->select('1:stockprop', 'sp')
+    $sp_eight_count = $this->chado_connection->select('1:stockprop', 'sp')
       ->condition('sp.stock_id', $stock_id, '=')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals($sp_eight_count, $total_expected_sp_count, "The row count of the stockprop table after inserting 2 additional values is not correct.");
 
     // Select one of our new properties and compare the ranks.
-    $sp_eight_breeding_method_DbId = $this->connection->select('1:stockprop', 'sp')
+    $sp_eight_breeding_method_DbId = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['value', 'rank'])
       ->condition('sp.stock_id', $stock_id, '=')
       ->condition('sp.type_id', 14, '=');
@@ -542,7 +543,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
 
     // Ensure only one record is retrieved for pedigree since the second array
     // contained an identical value for it.
-    $sp_eight_pedigree_count = $this->connection->select('1:stockprop', 'sp')
+    $sp_eight_pedigree_count = $this->chado_connection->select('1:stockprop', 'sp')
       ->condition('sp.stock_id', $stock_id, '=')
       ->condition('sp.type_id', 15, '=')
       ->countQuery()->execute()->fetchField();
@@ -560,7 +561,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Insert an organism.
     $subtaxa_cvterm_id = $this->getCVtermID('TAXRANK', '0000023');
 
-    $organism_id = $this->connection->insert('1:organism')
+    $organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -570,7 +571,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
       ->execute();
 
     // Insert a stock.
-    $stock_id = $this->connection->insert('1:stock')
+    $stock_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => 'stock1',
@@ -584,7 +585,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->importer->loadSynonyms($stock_id, $stock1_synonym_empty, $organism_id);
 
     // Make sure no synonyms were entered.
-    $synonym_empty_count = $this->connection->select('1:synonym', 's')
+    $synonym_empty_count = $this->chado_connection->select('1:synonym', 's')
       ->fields('s', ['name'])
       ->condition('s.name', $stock1_synonym_empty, '=')
       ->countQuery()->execute()->fetchField();
@@ -599,7 +600,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $printed_output = ob_get_clean();
 
     // STEP 1: Check the synonym table.
-    $stock1_synonym_query = $this->connection->select('1:synonym', 's')
+    $stock1_synonym_query = $this->chado_connection->select('1:synonym', 's')
       ->fields('s', ['synonym_id', 'name'])
       ->condition('s.name', $stock1_synonym_1, '=');
     $stock1_synonym_record = $stock1_synonym_query->execute()->fetchAll();
@@ -610,7 +611,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Grab the synonym_id to pull it out of the stock_synonym table.
     $s1_synonym_id = $stock1_synonym_record[0]->synonym_id;
 
-    $stock1_stock_synonym_query = $this->connection->select('1:stock_synonym', 'ss')
+    $stock1_stock_synonym_query = $this->chado_connection->select('1:stock_synonym', 'ss')
       ->fields('ss', ['stock_id', 'synonym_id'])
       ->condition('ss.synonym_id', $s1_synonym_id, '=');
     $stock1_stock_synonym_record = $stock1_stock_synonym_query->execute()->fetchAll();
@@ -620,7 +621,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // STEP 3: Check the stock_relationship table. We expect to have 0 records
     // since the stock_relationship only gets created if the synonym itself is
     // in the stock table.
-    $stock1_stock_relationship_count = $this->connection->select('1:stock_relationship', 'sr')
+    $stock1_stock_relationship_count = $this->chado_connection->select('1:stock_relationship', 'sr')
       ->fields('sr', ['subject_id', 'object_id'])
       ->condition('sr.subject_id', $s1_synonym_id, '=')
       ->condition('sr.object_id', $stock_id, '=')
@@ -637,7 +638,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // Attempt to insert another synonym for stock1. This time, also add the
     // synonym to the stock table and confirm that we have a stock_relationship.
     $stock1_synonym_2 = 's1_2';
-    $stock_id_of_synonym = $this->connection->insert('1:stock')
+    $stock_id_of_synonym = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => $stock1_synonym_2,
@@ -649,7 +650,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->importer->loadSynonyms($stock_id, $stock1_synonym_2, $organism_id);
 
     // Make sure this synonym was added to chado.synonym.
-    $stock1_synonym_2_query = $this->connection->select('1:synonym', 's')
+    $stock1_synonym_2_query = $this->chado_connection->select('1:synonym', 's')
       ->fields('s', ['name'])
       ->condition('s.name', $stock1_synonym_2, '=');
     $stock1_synonym_2_record = $stock1_synonym_2_query->execute()->fetchAll();
@@ -657,14 +658,14 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     $this->assertEquals($stock1_synonym_2_record[0]->name, $stock1_synonym_2, "The second synonym added to the synonym table does not match what was just inserted.");
 
     // Check that we now have 2 records in chado.stock_synonym.
-    $stock_synonym_count = $this->connection->select('1:stock_synonym', 'ss')
+    $stock_synonym_count = $this->chado_connection->select('1:stock_synonym', 'ss')
       ->fields('ss', ['stock_synonym_id'])
       ->countQuery()->execute()->fetchField();
 
     $this->assertEquals($stock_synonym_count, 2, "The stock_synonym table does not contain the expected 2 records.");
 
     // Check that we have exactly 1 record in the stock_relationship table now.
-    $stock1_stock_relationship_synonym2_count = $this->connection->select('1:stock_relationship', 'sr')
+    $stock1_stock_relationship_synonym2_count = $this->chado_connection->select('1:stock_relationship', 'sr')
       ->fields('sr', ['subject_id', 'object_id'])
       ->condition('sr.subject_id', $stock_id_of_synonym, '=')
       ->condition('sr.object_id', $stock_id, '=')
@@ -675,7 +676,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
 
     // Add a comma separated list of synonyms.
     $stock_comma = 'stock-comma';
-    $stock_comma_id = $this->connection->insert('1:stock')
+    $stock_comma_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => $stock_comma,
@@ -692,7 +693,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     ob_end_clean();
 
     // Check both synonyms are in chado.synonym.
-    $synonyms_comma_query = $this->connection->select('1:synonym', 's')
+    $synonyms_comma_query = $this->chado_connection->select('1:synonym', 's')
       ->fields('s', ['name']);
     $group = $synonyms_comma_query->orConditionGroup()
       ->condition('s.name', $syn1, '=')
@@ -705,7 +706,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
 
     // Add a semicolon separated list of synonyms.
     $stock_semicolon = 'stock-semicolon';
-    $stock_semicolon_id = $this->connection->insert('1:stock')
+    $stock_semicolon_id = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $organism_id,
         'name' => $stock_semicolon,
@@ -722,7 +723,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     ob_end_clean();
 
     // Check both synonyms are in chado.synonym.
-    $synonyms_semicolon_query = $this->connection->select('1:synonym', 's')
+    $synonyms_semicolon_query = $this->chado_connection->select('1:synonym', 's')
       ->fields('s', ['name']);
     $group = $synonyms_semicolon_query->orConditionGroup()
       ->condition('s.name', $syn3, '=')
@@ -736,7 +737,7 @@ class GermplasmAccessionImporterTest extends ChadoTestKernelBase {
     // @todo Test the case when a stock_relationship previously exists
     // Do my final queries to ensure everything we expect to be in the tables
     // is there in thestock table
-    // $stock_table_query = $this->connection->select('1:stock', 'st')
+    // $stock_table_query = $this->chado_connection->select('1:stock', 'st')
     // ->fields('st', ['stock_id', 'name', 'uniquename', 'organism_id']);
     // $stock_table_records = $stock_table_query->execute();
     // $stock_table_array_actual = $stock_table_records
