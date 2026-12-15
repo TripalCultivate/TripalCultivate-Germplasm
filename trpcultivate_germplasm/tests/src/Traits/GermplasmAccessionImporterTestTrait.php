@@ -1,14 +1,18 @@
 <?php
+
 namespace Drupal\Tests\trpcultivate_germplasm\Traits;
 
-use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
-use Drupal\Tests\user\Traits\UserCreationTrait;
-
+/**
+ * Provides a trait for testing the Germplasm Accession Importer.
+ */
 trait GermplasmAccessionImporterTestTrait {
 
-  // Creates a table in chado called stock_synonym
-  // This table links synonym names to their associated stocks in the
-  // chado.stock table
+  /**
+   * Creates a table in chado called stock_synonym.
+   *
+   * This table links synonym names to their associated stocks in the
+   * chado.stock table.
+   */
   protected function createStockSynonymTable() {
     $table = 'stock_synonym';
     $schema = [
@@ -83,7 +87,8 @@ trait GermplasmAccessionImporterTestTrait {
     ];
 
     $custom_tables = \Drupal::service('tripal_chado.custom_tables');
-    $custom_table = $custom_tables->create($table, $this->connection->getSchemaName());
+    $custom_table = $custom_tables->create($table, $this->chado_connection->getSchemaName());
     $custom_table->setTableSchema($schema);
   }
+
 }
