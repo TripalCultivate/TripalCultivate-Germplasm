@@ -156,8 +156,8 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
       'crossing_block_season' => 104,
     ];
 
+    // Mock the config factory to return our cvterm IDs.
     $germplasm_config = $this->createMock(Config::class);
-
     $germplasm_config
       ->method('get')
       ->willReturnMap([
@@ -169,12 +169,34 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         ['crossing_block_season', $cvterm_ids['crossing_block_season']],
       ]);
 
+    // We have to mock the tripalcultivate.settings config to return the
+    // directory for template files as well since we overide the config factory
+    // with our mock config.
+    $base_config = $this->createMock(Config::class);
+    $base_config
+      ->method('get')
+      ->willReturnMap([
+        // Calling get('directory').
+        [
+          'directory',
+          [
+            'template_file' => 'public://tripalcultivate/template_file/',
+          ],
+        ],
+        // Calling get('directory.template_file').
+        [
+          'directory.template_file',
+          'public://tripalcultivate/template_file/',
+        ],
+      ]);
+
     $config_factory = $this->createMock(ConfigFactoryInterface::class);
     $config_factory
       ->method('get')
-      ->with('trpcultivate_germplasm.settings')
-      ->willReturn($germplasm_config);
-
+      ->willReturnMap([
+        ['trpcultivate_germplasm.settings', $germplasm_config],
+        ['trpcultivate.settings', $base_config],
+      ]);
     $this->container->set('config.factory', $config_factory);
 
     // Insert our valid organisms.
