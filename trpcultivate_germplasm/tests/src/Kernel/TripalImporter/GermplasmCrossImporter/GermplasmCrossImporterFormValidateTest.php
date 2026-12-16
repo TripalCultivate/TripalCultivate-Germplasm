@@ -2,6 +2,7 @@
 
 namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter\GermplasmCrossImporter;
 
+use Drupal\Core\Config\Config;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
@@ -117,7 +118,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
 
     // Ensure we can access file_managed related functionality from Drupal.
     // ... users need access to system.action config?
-    $this->installConfig(['system', 'trpcultivate_germplasm', 'trpcultivate']);
+    $this->installConfig(['system', 'trpcultivate', 'trpcultivate_germplasm']);
     $this->installSchema('tripal_chado', ['tripal_cv_obo', 'tripal_custom_tables', 'tripal_mviews']);
     $this->prepareEnvironment(['TripalTerm', 'TripalImporter']);
     $this->setUpCurrentUser();
@@ -143,43 +144,38 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
       ->getModule('trpcultivate_germplasm')
       ->getPath();
 
-    $buddy_manager = $container->get('tripal_chado.chado_buddy');
-    $this->config_factory = \Drupal::configFactory();
-
-    $this->importer = new GermplasmCrossImporter(
-      [],
-      'trpcultivate-germplasm-cross-importer',
-      $this->definitions,
-      $this->chado_connection,
-      $buddy_manager,
-      $this->config_factory,
-      $container->get('plugin.manager.trpcultivate_validator'),
-      $container->get('trpcultivate.template_generator'),
-      $container->get('entity_type.manager'),
-      $container->get('renderer'),
-      $container->get('messenger'),
-      $container->get('tripal.logger'),
-      $container->get('tripal.fileretriever'),
-      $container->get('tripal.backend_publish'),
-    );
+    $config_factory = \Drupal::configFactory();
 
     // Configure only the cvterms that we need.
-    $cvterm_values = [
-      'progeny' => [
-        'cvterm.name' => 'progeny',
-        'db.name' => 'PBO',
-        'dbxref.accession' => '0000065',
-      ],
-      'cross_type' => [
-        'cvterm.name' => 'additionalType',
-        'db.name' => 'schema',
-        'dbxref.accession' => 'additionalType',
-      ],
+    $cvterm_ids = [
+      'progeny' => 100,
+      'cross_type' => 105,
+      'maternal_parent' => 101,
+      'paternal_parent' => 102,
+      'crossing_block_year' => 103,
+      'crossing_block_season' => 104,
     ];
-    foreach ($cvterm_values as $cvterm => $values) {
-      $cvterm_id = $this->getCVtermID($values['db.name'], $values['dbxref.accession']);
-      $this->importer->setCvtermId($cvterm, $cvterm_id);
-    }
+
+    $germplasm_config = $this->createMock(Config::class);
+
+    $germplasm_config
+      ->method('get')
+      ->willReturnMap([
+        ['progeny', $cvterm_ids['progeny']],
+        ['cross_type', $cvterm_ids['cross_type']],
+        ['maternal_parent', $cvterm_ids['maternal_parent']],
+        ['paternal_parent', $cvterm_ids['paternal_parent']],
+        ['crossing_block_year', $cvterm_ids['crossing_block_year']],
+        ['crossing_block_season', $cvterm_ids['crossing_block_season']],
+      ]);
+
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $config_factory
+      ->method('get')
+      ->with('trpcultivate_germplasm.settings')
+      ->willReturn($germplasm_config);
+
+    $this->container->set('config.factory', $config_factory);
 
     // Insert our valid organisms.
     $organism_id_1 = $this->chado_connection->insert('1:organism')
@@ -238,7 +234,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
           'dbxref_id' => 1,
           'uniquename' => $program_name . ':' . $stock_name,
           'description' => '',
-          'type_id' => $this->importer->getCvtermId('progeny'),
+          'type_id' => $cvterm_ids['progeny'],
           'is_obsolete' => 'f',
         ])
         ->execute();
@@ -248,7 +244,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
       $stockprop_id = $this->chado_connection->insert('1:stockprop')
         ->fields([
           'stock_id' => $parental_stock_id,
-          'type_id' => $this->importer->getCvtermId('cross_type'),
+          'type_id' => $cvterm_ids['cross_type'],
           'value' => 'single',
         ])
         ->execute();
