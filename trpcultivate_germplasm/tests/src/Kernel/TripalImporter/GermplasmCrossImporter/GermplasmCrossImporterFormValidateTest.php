@@ -161,12 +161,12 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
     $germplasm_config
       ->method('get')
       ->willReturnMap([
-        ['progeny', $cvterm_ids['progeny']],
-        ['cross_type', $cvterm_ids['cross_type']],
-        ['maternal_parent', $cvterm_ids['maternal_parent']],
-        ['paternal_parent', $cvterm_ids['paternal_parent']],
-        ['crossing_block_year', $cvterm_ids['crossing_block_year']],
-        ['crossing_block_season', $cvterm_ids['crossing_block_season']],
+        ['terms.progeny', $cvterm_ids['progeny']],
+        ['terms.cross_type', $cvterm_ids['cross_type']],
+        ['terms.maternal_parent', $cvterm_ids['maternal_parent']],
+        ['terms.paternal_parent', $cvterm_ids['paternal_parent']],
+        ['terms.crossing_block_year', $cvterm_ids['crossing_block_year']],
+        ['terms.crossing_block_season', $cvterm_ids['crossing_block_season']],
       ]);
 
     // We have to mock the tripalcultivate.settings config to return the
@@ -190,13 +190,46 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         ],
       ]);
 
+    $system_config = $this->createMock(Config::class);
+    $system_config
+      ->method('get')
+      ->willReturnMap([
+        ['default', 'olivero'],
+        ['admin', 'claro'],
+      ]);
+
+    $tripal_config = $this->createMock(Config::class);
+    $tripal_config->method('get')
+      ->with('test_schema_base_names')
+      ->willReturn([
+        'default' => '_test_biodb',
+        'chado' => '_test_chado',
+      ]);
+
+    $tripal_chado_config = $this->createMock(Config::class);
+    $tripal_chado_config->method('get')
+      ->with('default_schema')
+      ->willReturn('testchado');
+
     $config_factory = $this->createMock(ConfigFactoryInterface::class);
     $config_factory
       ->method('get')
       ->willReturnMap([
         ['trpcultivate_germplasm.settings', $germplasm_config],
         ['trpcultivate.settings', $base_config],
+        ['system.theme', $system_config],
+        ['tripal.settings', $tripal_config],
+        ['tripal_chado.settings', $tripal_chado_config],
       ]);
+
+    // Required by Drupal's configuration caching.
+    $config_factory->method('getCacheKeys')
+      ->willReturn(['global_overrides']);
+
+    // Required by Drupal's configuration entity storage.
+    $config_factory->method('loadMultiple')
+      ->willReturn([]);
+
     $this->container->set('config.factory', $config_factory);
 
     // Insert our valid organisms.
