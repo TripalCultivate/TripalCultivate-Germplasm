@@ -190,6 +190,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         ],
       ]);
 
+    // Also mock the system.theme config.
     $system_config = $this->createMock(Config::class);
     $system_config
       ->method('get')
@@ -198,6 +199,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         ['admin', 'claro'],
       ]);
 
+    // Mock the tripal.settings config to return the test schema base names.
     $tripal_config = $this->createMock(Config::class);
     $tripal_config->method('get')
       ->with('test_schema_base_names')
@@ -206,6 +208,7 @@ class GermplasmCrossImporterFormValidateTest extends ChadoTestKernelBase {
         'chado' => '_test_chado',
       ]);
 
+    // Mock the tripal_chado.settings config to return the test schema name.
     $tripal_chado_config = $this->createMock(Config::class);
     $tripal_chado_config->method('get')
       ->with('default_schema')
