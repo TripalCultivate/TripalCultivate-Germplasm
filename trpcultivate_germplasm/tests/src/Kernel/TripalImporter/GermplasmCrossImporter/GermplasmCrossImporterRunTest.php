@@ -343,8 +343,6 @@ class GermplasmCrossImporterRunTest extends ChadoTestKernelBase {
         'The stock name for the cross ' . $expected_cross['name'] . ' does not match what we expected.'
       );
 
-      // @todo Check that this stock's organism is the right genus. Ask Lacey
-      // for the correct query to do this.
       // Check that the stock is associated with the correct Program ID.
       $expected_uniquename = $expected_cross['program_id'] . ':' . $expected_cross['name'];
       $this->assertEquals(
