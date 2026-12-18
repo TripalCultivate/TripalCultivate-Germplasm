@@ -2,6 +2,7 @@
 
 namespace Drupal\trpcultivate_germplasm\Plugin\TripalImporter;
 
+use Drupal\Core\Entity\EntityTypeManager;
 use Drupal\Core\Render\Renderer;
 use Drupal\tripal_chado\TripalImporter\ChadoImporterBase;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -15,8 +16,17 @@ use Drupal\tripal\Services\TripalLogger;
 use Drupal\tripal\TripalBackendPublish\PluginManager\TripalBackendPublishManager;
 use Drupal\tripal\TripalImporter\Attribute\TripalImporter;
 use Drupal\tripal_chado\ChadoBuddy\PluginManagers\ChadoBuddyPluginManager;
+use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy;
+use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy;
 use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoOrganismBuddy;
+use Drupal\trpcultivate\Plugin\Validators\ValidDataFile;
+use Drupal\trpcultivate\Plugin\Validators\EmptyCell;
+use Drupal\trpcultivate\Plugin\Validators\ValidDelimitedFile;
+use Drupal\trpcultivate\Plugin\Validators\ValidHeaders;
+use Drupal\trpcultivate\Plugin\Validators\ValidOrganism;
 use Drupal\trpcultivate\Service\TripalCultivateFileTemplateService;
+use Drupal\trpcultivate\Service\ImportValidationHelper;
+use Drupal\trpcultivate\TripalCultivateValidator\TripalCultivateValidatorManager;
 
 /**
  * Tripal Importer plugin for importing germplasm accessions into Chado.
@@ -143,11 +153,32 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
   protected ChadoBuddyPluginManager $buddy_manager;
 
   /**
+   * An instance of the stock Chado Buddy.
+   *
+   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy
+   */
+  protected ChadoStockBuddy $stock_buddy;
+
+  /**
+   * An instance of the dbxref Chado Buddy.
+   *
+   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy
+   */
+  protected ChadoDbxrefBuddy $dbxref_buddy;
+
+  /**
    * An instance of the organism Chado Buddy.
    *
    * @var Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoOrganismBuddy
    */
   protected ChadoOrganismBuddy $organism_buddy;
+
+  /**
+   * The TripalCultivate validator plugin manager.
+   *
+   * @var \Drupal\trpcultivate\TripalCultivateValidator\TripalCultivateValidatorManager
+   */
+  protected TripalCultivateValidatorManager $service_validatorPluginManager;
 
   /**
    * The Drupal Renderer.
@@ -162,6 +193,34 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    * @var \Drupal\trpcultivate\Service\TripalCultivateFileTemplateService
    */
   protected TripalCultivateFileTemplateService $service_FileTemplate;
+
+  /**
+   * The Entity Type Manager.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManager
+   */
+  protected EntityTypeManager $service_entityTypeManager;
+
+  /**
+   * The Drupal Messenger Service.
+   *
+   * @var \Drupal\Core\Messenger\Messenger
+   */
+  protected Messenger $service_Messenger;
+
+  /**
+   * Used to reference the validation result summary in the form.
+   *
+   * @var string
+   */
+  protected string $validation_result = 'validation_result';
+
+  /**
+   * Expected column settings.
+   *
+   * @var array
+   */
+  protected array $expected_columns;
 
   /**
    * An associative array of cvterms as the key and the cvterm_id as the value.
@@ -211,8 +270,10 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
       $plugin_definition,
       $container->get('tripal_chado.database'),
       $container->get('tripal_chado.chado_buddy'),
+      $container->get('plugin.manager.trpcultivate_validator'),
       $container->get('config.factory'),
       $container->get('trpcultivate.template_generator'),
+      $container->get('entity_type.manager'),
       $container->get('renderer'),
       $container->get('messenger'),
       $container->get('tripal.logger'),
@@ -242,10 +303,15 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    *   The Chado database connection service.
    * @param Drupal\tripal_chado\ChadoBuddy\PluginManagers\ChadoBuddyPluginManager $buddy_manager
    *   The ChadoBuddy plugin manager.
+   * @param Drupal\trpcultivate\TripalCultivateValidator\TripalCultivateValidatorManager $service_validatorPluginManager
+   *   The TripalCultivate validator plugin manager.
    * @param Drupal\Core\Config\ConfigFactoryInterface $config_factory
    *   The config factory service.
    * @param Drupal\trpcultivate\Service\TripalCultivateFileTemplateService $service_FileTemplate
    *   The service used to generate the termplate file.
+   *   The service used to generate the termplate file.
+   * @param Drupal\Core\Entity\EntityTypeManager $service_entityTypeManager
+   *   The entity type manager.
    * @param Drupal\Core\Render\Renderer $renderer
    *   The Drupal renderer service.
    * @param Drupal\Core\Messenger\Messenger $messenger
@@ -263,8 +329,10 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     $plugin_definition,
     ChadoConnection $chado_connection,
     ChadoBuddyPluginManager $buddy_manager,
+    TripalCultivateValidatorManager $service_validatorPluginManager,
     ConfigFactoryInterface $config_factory,
     TripalCultivateFileTemplateService $service_FileTemplate,
+    EntityTypeManager $service_entityTypeManager,
     Renderer $renderer,
     Messenger $messenger,
     TripalLogger $logger,
@@ -284,9 +352,14 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     $this->chado_connection = $chado_connection;
     $this->config_factory = $config_factory;
     $this->buddy_manager = $buddy_manager;
+    $this->service_validatorPluginManager = $service_validatorPluginManager;
+    $this->stock_buddy = $this->buddy_manager->createInstance('chado_stock_buddy', []);
+    $this->dbxref_buddy = $this->buddy_manager->createInstance('chado_dbxref_buddy', []);
     $this->organism_buddy = $this->buddy_manager->createInstance('chado_organism_buddy', []);
+    $this->service_entityTypeManager = $service_entityTypeManager;
     $this->service_FileTemplate = $service_FileTemplate;
     $this->service_Renderer = $renderer;
+    $this->service_Messenger = $messenger;
   }
 
   /**
@@ -319,6 +392,99 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
   }
 
   /**
+   * Configure all the validators this importer uses.
+   *
+   * @param array $form_values
+   *   An array of the importer form values provided to formValidate.
+   * @param string $file_mime_type
+   *   A string of the MIME type of the input file, usually grabbed from the
+   *   file object using $file->getMimeType()
+   *
+   * @return array
+   *   A listing of configured validator objects first keyed by their inputType.
+   *   More specifically:
+   *   - [inputType]: and array of validator instances. Not an
+   *     associative array although the keys do indicate what
+   *     order they should be run in.
+   */
+  public function configureValidators(array $form_values, string $file_mime_type) {
+    $validators = [];
+
+    // Make the header columns into a simplified array for easy reference:
+    // - Keyed by the column header name.
+    // - Values are the column header's position in the $headers property (ie.
+    //   its index if we assume no keys were assigned).
+    $header_index = [];
+    $headers = $this->headers;
+    foreach ($headers as $i => $column_details) {
+      $header_index[$column_details['name']] = $i;
+    }
+
+    // -----------------------------------------------------
+    // File level
+    // - File exists and is the expected type
+    $instance = $this->service_validatorPluginManager->createInstance('valid_data_file');
+    // Set supported mime-types using the valid file extensions (file_types) as
+    // defined in the annotation for this importer on line 25.
+    $supported_file_extensions = $this->plugin_definition['file_types'];
+    $instance->setSupportedMimeTypes($supported_file_extensions);
+    $validators['file']['valid_data_file'] = $instance;
+
+    // -----------------------------------------------------
+    // Raw row level
+    // - File rows are properly delimited
+    $instance = $this->service_validatorPluginManager->createInstance('valid_delimited_file');
+    // Configure the number of columns in a single row for this validator. We
+    // will count the columns that are type 'required' and set that as a strict
+    // number of columns.
+    $required_column_count = count(array_filter($this->headers, function ($h) {
+      return $h['type'] == 'required';
+    }));
+    $instance->setExpectedColumns($required_column_count, FALSE);
+    $this->expected_columns = $instance->getExpectedColumns();
+    // Set the MIME type of this input file.
+    $instance->setFileMimeType($file_mime_type);
+    $validators['raw-row']['valid_delimited_file'] = $instance;
+
+    // -----------------------------------------------------
+    // Header Level
+    // - All column headers match expected header format
+    $instance = $this->service_validatorPluginManager->createInstance('valid_headers');
+    // Use our $headers property to configure what we expect for a header in the
+    // input file.
+    $instance->setHeaders($this->headers);
+    // Configure the minimum expected number of columns. Any additional columns
+    // will be ignored.
+    $num_columns = count($this->headers);
+    $instance->setExpectedColumns($num_columns, FALSE);
+    $validators['header-row']['valid_header'] = $instance;
+
+    // -----------------------------------------------------
+    // Data Row Level
+    // - All data row cells in columns 0-3 are not empty
+    $instance = $this->service_validatorPluginManager->createInstance('empty_cell');
+    $indices = [
+      $header_index['Germplasm Name'],
+      $header_index['External Database'],
+      $header_index['Accession Number'],
+      $header_index['Scientific Name'],
+    ];
+    $instance->setIndices($indices);
+    $validators['data-row']['empty_cell'] = $instance;
+
+    // - Organism exists in the database.
+    $instance = $this->service_validatorPluginManager->createInstance('valid_organism');
+    $indices = [
+      $header_index['Scientific Name'],
+    ];
+    $instance->setInputType('data-row');
+    $instance->setIndices($indices);
+    $validators['data-row']['valid_organism'] = $instance;
+
+    return $validators;
+  }
+
+  /**
    * {@inheritDoc}
    */
   public function form($form, &$form_state) {
@@ -326,12 +492,35 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
 
     $form['#attached']['library'][] = 'trpcultivate/describe-header-window';
 
+    // Validation result.
+    $storage = $form_state->getStorage();
+
+    // Full validation result summary.
+    if (isset($storage[$this->validation_result])) {
+      $validation_result = $storage[$this->validation_result];
+
+      $form['validation_result'] = [
+        '#type' => 'inline_template',
+        '#theme' => 'validation_result_window',
+        '#data' => [
+          'validation_result' => $validation_result,
+        ],
+        '#weight' => -100,
+      ];
+    }
+
     // Select the entire genus field and make sure it is sorted and distinct.
     $genus_query = $this->chado_connection->select('1:organism', 'o')
       ->fields('o', ['genus'])
       ->orderBy('genus')
       ->distinct();
     $genus = $genus_query->execute()->fetchAllKeyed(0, 0);
+
+    // If there is only one genus, it should be the default.
+    $default_genus = '';
+    if ($genus && count($genus) == 1) {
+      $default_genus = array_keys($genus)[0];
+    }
 
     $form['instructions'] = [
       '#weight' => -99,
@@ -341,11 +530,14 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
       ',
     ];
 
-    $form['genus_name'] = [
+    $form['genus'] = [
       '#weight' => -80,
       '#type' => 'select',
       '#title' => $this->t('Genus'),
       '#options' => $genus,
+      '#default_value' => $default_genus,
+      '#empty_value' => '',
+      '#empty_option' => '- Select -',
       '#required' => TRUE,
       '#description' => $this->t('Select the genus of the germplasm accessions in your file. If your file consists of multiple genus, it is best practice to separate it into one file per genus and upload each one individually.'),
     ];
@@ -365,7 +557,379 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    * @see TripalImporter::formValidate()
    */
   public function formValidate($form, &$form_state) {
-    // Nothing to validate since the genus field is set to "required".
+    $form_values = $form_state->getValues();
+
+    $header_index = [];
+    $headers = $this->headers;
+    foreach ($headers as $i => $column_details) {
+      $header_index[$column_details['name']] = $i;
+    }
+
+    $file_id = $form_values['file_upload'];
+
+    // Load our file object.
+    $file = $this->service_entityTypeManager->getStorage('file')->load($file_id);
+
+    // Get the mime type which is used to validate the file and split the rows.
+    $file_mime_type = $file->getMimeType();
+
+    // Configure the validators.
+    $validators = $this->configureValidators($form_values, $file_mime_type);
+
+    // A FLAG to keep track if any validator fails.
+    // We will only continue to the next input-type if all validators of the
+    // current input-type pass.
+    $failed_validator = FALSE;
+
+    // Keep track of failed items. This is a nested array keyed as follows:
+    // - The unique name of a validator instance, which maps to the second level
+    //   of the $validators array.
+    //   - For row-level input-type validators, this is further keyed by the
+    //     row number that the failure for this validator instance occurred.
+    // The value (level 1 for non row-level validators, level 2 for row-level
+    // validators) is the validation results array returned by the validator.
+    $failures = [];
+
+    // Check if any previous validators failed before moving on to the next
+    // input-type validation.
+    if ($failed_validator === FALSE) {
+      // **********************************************************************
+      // File Validation
+      // **********************************************************************
+      foreach ($validators['file'] as $validator_name => $validator) {
+        // Set failures for this validator name to an empty array to signal that
+        // this validator has been run.
+        $failures[$validator_name] = [];
+        $result = $validator->validateFile($file_id);
+
+        // Check if validation failed and save the results if it did.
+        if (array_key_exists('valid', $result) && $result['valid'] === FALSE) {
+          $failed_validator = TRUE;
+          $failures[$validator_name] = $result;
+        }
+      }
+    }
+
+    // Check if any previous validators failed before moving on to the next
+    // input-type validation.
+    if ($failed_validator === FALSE) {
+
+      // Open and read file in this uri.
+      $file_uri = $file->getFileUri();
+      $handle = fopen($file_uri, 'r');
+
+      // Line counter.
+      $line_no = 0;
+
+      // Begin column and row validation.
+      while (!feof($handle)) {
+        // This variable will indicate if the validator has failed. It is set to
+        // FALSE for every row to indicate that the line is valid to start with,
+        // then execute the tests below to prove otherwise.
+        $row_has_failed = FALSE;
+
+        // Current row.
+        $line = fgets($handle);
+        $line_no++;
+        // Skip this line if its empty, but line numbers should remain accurate.
+        if (empty(trim($line))) {
+          continue;
+        }
+
+        // ********************************************************************
+        // Raw Row Validation
+        // ********************************************************************
+        foreach ($validators['raw-row'] as $validator_name => $validator) {
+          // Set failures for this validator name to an empty array to signal
+          // that this validator has been run.
+          if (!array_key_exists($validator_name, $failures)) {
+            $failures[$validator_name] = [];
+          }
+
+          $result = $validator->validateRawRow($line);
+
+          // Check if validation failed and save the results if it did.
+          if (array_key_exists('valid', $result) && $result['valid'] === FALSE) {
+            $row_has_failed = TRUE;
+            $failures[$validator_name][$line_no] = $result;
+          }
+        }
+
+        // If any raw-row validators failed, skip further validation and move
+        // on to the next row in the data file.
+        if ($row_has_failed === TRUE) {
+          $failed_validator = TRUE;
+          continue;
+        }
+
+        // ********************************************************************
+        // Header Row Validation
+        // ********************************************************************
+        if ($line_no == 1) {
+          // Split line into an array of values.
+          $header_row = ImportValidationHelper::splitRowIntoColumns($line, $file_mime_type);
+
+          foreach ($validators['header-row'] as $validator_name => $validator) {
+            // Set failures for this validator name to an empty array to signal
+            // that this validator has been run.
+            if (!array_key_exists($validator_name, $failures)) {
+              $failures[$validator_name] = [];
+            }
+
+            $result = $validator->validateRow($header_row);
+
+            // Check if validation failed and save the results if it did.
+            if (array_key_exists('valid', $result) && $result['valid'] === FALSE) {
+              $row_has_failed = TRUE;
+              $failures[$validator_name] = $result;
+            }
+          }
+
+          // If any header-row validators failed, skip validation of the data
+          // rows.
+          if ($row_has_failed === TRUE) {
+            $failed_validator = TRUE;
+            break;
+          }
+        }
+
+        // ********************************************************************
+        // Data Row Validation
+        // ********************************************************************
+        elseif ($line_no > 1) {
+          // Split line into an array using the delimiter supported by this
+          // importer when it was configured.
+          $data_row = ImportValidationHelper::splitRowIntoColumns($line, $file_mime_type);
+
+          // Call each validator on this row of the file.
+          foreach ($validators['data-row'] as $validator_name => $validator) {
+            // Set failures for this validator name to an empty array to signal
+            // that this validator has been run, but ONLY if it doesn't exist.
+            // (ie. this validator may have already failed on a previous row, so
+            // we don't want to overwrite previous validation failures.)
+            if (!array_key_exists($validator_name, $failures)) {
+              $failures[$validator_name] = [];
+            }
+            $result = $validator->validateRow($data_row);
+            // Check if validation failed.
+            if (array_key_exists('valid', $result) && $result['valid'] === FALSE) {
+              $row_has_failed = TRUE;
+              $failed_validator = TRUE;
+              $failures[$validator_name][$line_no] = $result;
+            }
+          }
+        }
+      }
+      // Close the file.
+      fclose($handle);
+    }
+
+    $validation_feedback = $this->processValidationMessages($failures);
+
+    // Save all validation results in Drupal storage to create a summary report.
+    $storage = $form_state->getStorage();
+    $storage[$this->validation_result] = $validation_feedback;
+    $form_state->setStorage($storage);
+
+    // Check if the $validation_feedback contains 'fail' or 'todo' status.
+    // If either is found, prevent form submission.
+    $submit_form = TRUE;
+
+    foreach ($validation_feedback as $feedback_item) {
+      if ($feedback_item['status'] == 'todo' || $feedback_item['status'] == 'fail') {
+        $submit_form = FALSE;
+
+        // No need to inspect other validators, a single instance of fail/todo
+        // is sufficient to prevent form submission.
+        break;
+      }
+    }
+
+    if ($submit_form === FALSE) {
+      // Provide a general error message indicating that input values and/or the
+      // data file may contain one or more errors.
+      $this->service_Messenger
+        ->addError($this->t('Your file import was not successful. Please check the Validation Result Window for errors and try again.'));
+
+      // Prevent this form from submitting and reload form with all the
+      // validation failures in the storage system.
+      $form_state->setRebuild(TRUE);
+    }
+  }
+
+  /**
+   * Configures and processes validation messages for the user.
+   *
+   * @param array $failures
+   *   An array containing the return values from any failed validators. If
+   *   validation was run for a validator instance, this is keyed by the unique
+   *   name assigned to each validator-input type combination. This key will
+   *   only contain values IF validation failed at any point that it was run. It
+   *   is further keyed by row number IF the validator failed on that row as a
+   *   row-level validator.
+   *   Specifically:
+   *   - [VALIDATOR INSTANCE NAME]
+   *     - [ROW NUMBER (only if row-level validator)]
+   *       - 'case': a developer-focused string describing the case checked.
+   *       - 'valid': FALSE to indicate that validation failed.
+   *       - 'failedItems': an array of items that failed. Structure of this
+   *         array is dependent on the validator.
+   *
+   * @return array
+   *   An array of feedback to provide to the user. It summarizes the validation
+   *   results reported by the validators in formValidate (i.e. $failures). This
+   *   array is keyed by a validation line, which is a string that is associated
+   *   with a line in the validate UI dispalyed to the user. Specifically:
+   *   - [VALIDATION LINE]:
+   *     - 'title': A user-focused message describing the validation that took
+   *       place.
+   *     - 'status': One of: 'todo', 'pass', 'fail'.
+   *     - 'details': A render array that will display details of any failures
+   *       to guide the user to fix problems with their input file. The type of
+   *       render array depends on the validator, but the most common types are
+   *       item list and table.
+   */
+  public function processValidationMessages(array $failures) {
+    // Array to hold all the user feedback. Currently this includes an entry for
+    // each validator. However, in future designs we may combine more then one
+    // validator into a single line in the validate UI and, thus, a single entry
+    // in this array. Everything is set to status of 'todo' to start and will
+    // only change to one of 'pass' or 'fail' if the $failures[] array is
+    // defined for that validator, indicating that validation did take place.
+    $messages = [
+      // ------------------------------- FILE ----------------------------------
+      'valid_data_file' => [
+        'title' => 'File is valid and not empty',
+        'status' => 'todo',
+        'details' => '',
+      ],
+      // ----------------------------- RAW ROW ---------------------------------
+      'valid_delimited_file' => [
+        'title' => 'Lines are properly delimited',
+        'status' => 'todo',
+        'details' => '',
+      ],
+      // ---------------------------- HEADER ROW -------------------------------
+      'valid_header' => [
+        'title' => 'File has all of the column headers expected',
+        'status' => 'todo',
+        'details' => '',
+      ],
+      // ----------------------------- DATA ROW --------------------------------
+      'empty_cell' => [
+        'title' => 'Required cells contain a value',
+        'status' => 'todo',
+        'details' => '',
+      ],
+      'valid_organism' => [
+        'title' => 'Missing organism(s) in the database',
+        'status' => 'todo',
+        'details' => '',
+      ],
+    ];
+    $header_names = array_column($this->headers, 'name');
+
+    // A flag to indicate whether any data row level validation can be set to
+    // pass or remains as 'todo' if there are no failures at that stage. This is
+    // because we don't want to mislead the user to think all data rows pass
+    // validation if there are raw rows that failed, since they haven't been
+    // looked at yet by data row validators.
+    $raw_row_failed = FALSE;
+
+    // ---------------------- Process Validation Results -----------------------
+    // For each validator:
+    // 1. Check if $failures[$validator_name] exists, which indicates it was
+    // run. If it was not run, then do nothing since it has already been marked
+    // as "todo" in the $messages array.
+    // 2. Check if $failures[$validator_name] is empty, which indicates that
+    // validation passed and there are no errors to report for this validator.
+    // 3. Otherwise, process failures for this validator with a dedicated method
+    // that will build a render array of the feedback for the user.
+    // -------------------------------------------------------------------------
+    // Valid Data File.
+    $validator_name = 'valid_data_file';
+    if (array_key_exists($validator_name, $failures)) {
+      if (!empty($failures[$validator_name])) {
+        $messages[$validator_name]['status'] = 'fail';
+        $messages[$validator_name]['details'] = ValidDataFile::processItemWithSimpleList($failures[$validator_name]);
+      }
+      else {
+        $messages[$validator_name]['status'] = 'pass';
+      }
+    }
+
+    // Valid Delimited File.
+    $validator_name = 'valid_delimited_file';
+    if (array_key_exists($validator_name, $failures)) {
+      if (!empty($failures[$validator_name])) {
+        // Set this flag so that data row-level validation doesn't pass.
+        $raw_row_failed = TRUE;
+        $messages[$validator_name]['status'] = 'fail';
+
+        $metadata = [
+          'strict_flag' => $this->expected_columns['strict'],
+          'number_of_columns' => $this->expected_columns['number_of_columns'],
+        ];
+        $messages[$validator_name]['details'] = ValidDelimitedFile::processListWithDescribedTable($failures[$validator_name], $metadata);
+      }
+      else {
+        $messages[$validator_name]['status'] = 'pass';
+      }
+    }
+
+    // Valid Headers.
+    $validator_name = 'valid_header';
+    if (array_key_exists($validator_name, $failures)) {
+      if (!empty($failures[$validator_name])) {
+        $messages[$validator_name]['status'] = 'fail';
+
+        $metadata = [
+          'column_headers' => $header_names,
+        ];
+        $messages[$validator_name]['details'] = ValidHeaders::processListWithDescribedTable($failures[$validator_name], $metadata);
+      }
+      else {
+        $messages[$validator_name]['status'] = 'pass';
+      }
+    }
+
+    // Empty Cell.
+    $validator_name = 'empty_cell';
+    if (array_key_exists($validator_name, $failures)) {
+      if (!empty($failures[$validator_name])) {
+        $messages[$validator_name]['status'] = 'fail';
+
+        $metadata = [
+          'column_headers' => $header_names,
+        ];
+        $messages[$validator_name]['details'] = EmptyCell::processListWithDescribedTable($failures[$validator_name], $metadata);
+      }
+      // Only pass if raw row validation didn't fail.
+      elseif (!$raw_row_failed) {
+        $messages[$validator_name]['status'] = 'pass';
+      }
+      // Otherwise, leave status as 'todo' since 1+ raw rows failed.
+    }
+
+    // Valid Organism.
+    $validator_name = 'valid_organism';
+    if (array_key_exists($validator_name, $failures)) {
+      if (!empty($failures[$validator_name])) {
+        $messages[$validator_name]['status'] = 'fail';
+        $metadata = [
+          'input_type' => 'data-row',
+          'column_headers' => [
+            3 => 'Scientific Name',
+          ],
+        ];
+        $messages[$validator_name]['details'] = ValidOrganism::processListWithDescribedTable($failures[$validator_name], $metadata);
+      }
+      else {
+        $messages[$validator_name]['status'] = 'pass';
+      }
+    }
+
+    return $messages;
   }
 
   /**
@@ -418,7 +982,7 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     }
 
     // Grab the genus name.
-    $genus_name = $arguments['run_args']['genus_name'];
+    $genus_name = $arguments['run_args']['genus'];
 
     // Make sure our CVterms are all set.
     $this->setUpCvterms();
@@ -522,7 +1086,8 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
         // STEP 1: Pull out the organism ID for the current germplasm.
         $organism_id = $this->getOrganismId($scientific_name);
 
-        // STEP 2: Check/Insert this germplasm into the Chado stock table.
+        // STEP 2: Check/insert this germplasm into the Chado stock table.
+        $stock_id = NULL;
         if ($organism_id) {
           $stock_id = $this->getStockId($germplasm_name, $accession_number, $organism_id);
         }
@@ -589,10 +1154,7 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
   }
 
   /**
-   * Checks if a stock exists in Chado.
-   *
-   * If the stock does not exist, insert it and returns the primary
-   * key in the stock table. If the stock already exists, logs an error.
+   * Checks if a stock exists in Chado, and inserts it if it does not.
    *
    * @param string $germplasm_name
    *   The name of the germplasm.
@@ -602,117 +1164,72 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    *   The primary key of the stock's organism in the organism table.
    *
    * @return int|false
-   *   The value of the primary key for the stock record in Chado. If the stock
-   *   already exists and does not match the accession number or type, or it
-   *   cannot be inserted, then FALSE is returned.
+   *   The stock ID, or FALSE if an existing stock conflicts with the input.
    */
   public function getStockId($germplasm_name, $accession_number, $organism_id) {
-
     $accession_type_id = $this->getCvterm('accession');
-
-    // First query the stock table:
-    // 1. Using a regular condition to ensure the organism_id is a match
-    // 2. Create an OR condition group to look for records that match germplasm
-    //    name OR the uniquename. Since the unique constraint is
-    //    organism_id/uniquename/type_id, we have to make sure this combo
-    //    doesn't already exist with a different germplasm name.
-    $query = $this->chado_connection->select('1:stock', 's')
-      ->fields('s', ['stock_id', 'name', 'uniquename', 'type_id'])
-      ->condition('s.organism_id', $organism_id, '=');
-
-    $orGroup = $query->orConditionGroup()
-      ->condition('s.name', $germplasm_name, '=')
-      ->condition('s.uniquename', $accession_number, '=');
-
-    // Now add the OR condition group to the query.
-    $query->condition($orGroup);
-    $record = $query->execute()->fetchAll();
-
-    // We may have retrieved 1+ records that share the germplasm name and/or 1+
-    // records that share the accession_number. In this case, throw an error
-    // since there's no way to enter a new record with a unique
-    // organism_id/uniquename/type_id combo in this scenario.
-    if (count($record) >= 2) {
-      $stock_string_array = [];
-      foreach ($record as $stock_hit) {
-        $stock_string = $stock_hit->name . " (uniquename=" . $stock_hit->uniquename . "; stock_id=" . $stock_hit->stock_id . ")";
-        array_push($stock_string_array, $stock_string);
+    $records_by_id = [];
+    foreach ([
+      ['stock.organism_id' => $organism_id, 'stock.name' => $germplasm_name],
+      ['stock.organism_id' => $organism_id, 'stock.uniquename' => $accession_number],
+    ] as $conditions) {
+      foreach ($this->stock_buddy->getStock($conditions) as $record) {
+        $records_by_id[$record->getValue('stock.stock_id')] = $record;
       }
+    }
+    $records = array_values($records_by_id);
 
-      $this->logger->error("Found more than one stock ID for \"@germplasm_name\" and/or \"@accession\". The existing stocks are: @stock_list", [
+    if (count($records) > 1) {
+      $stock_list = [];
+      foreach ($records as $record) {
+        $stock_list[] = $record->getValue('stock.name') . ' (uniquename=' . $record->getValue('stock.uniquename') . '; stock_id=' . $record->getValue('stock.stock_id') . ')';
+      }
+      $this->logger->error('Found more than one stock ID for "@germplasm_name" and/or "@accession". The existing stocks are: @stock_list', [
         '@germplasm_name' => $germplasm_name,
         '@accession' => $accession_number,
-        '@stock_list' => implode(", ", $stock_string_array),
+        '@stock_list' => implode(', ', $stock_list),
       ]);
       $this->error_tracker = TRUE;
       return FALSE;
     }
 
-    elseif (count($record) == 1) {
-      // Handle the situation where a stock record exists.
-      // Here we are individually checking that our uniquename, name and type_id
-      // all match what is in the input file. This is to provide an informative
-      // error message if one of these don't match. In the future, we may want
-      // to handle each case differently.
-      // For example, some groups may want to allow the same germplasm name but
-      // a different type_id to be allowed.
-      // 1. Check the uniquename matches the accession_number column in file.
-      if ($accession_number != $record[0]->uniquename) {
-        $this->logger->error("A stock already exists for \"@germplasm_name\" but with an accession of \"@accession\" which does not match the input file.", [
+    if (count($records) === 1) {
+      $record = $records[0];
+      if ($accession_number !== $record->getValue('stock.uniquename')) {
+        $this->logger->error('A stock already exists for "@germplasm_name" but with an accession of "@accession" which does not match the input file.', [
           '@germplasm_name' => $germplasm_name,
-          '@accession' => $record[0]->uniquename,
+          '@accession' => $record->getValue('stock.uniquename'),
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // 2. Check that our germplasm name matches
-      if ($germplasm_name != $record[0]->name) {
-        $this->logger->error("A stock already exists for accession \"@accession\" but with a germplasm name of \"@germplasm_name\" which does not match the input file.", [
-          '@germplasm_name' => $record[0]->name,
+      if ($germplasm_name !== $record->getValue('stock.name')) {
+        $this->logger->error('A stock already exists for accession "@accession" but with a germplasm name of "@germplasm_name" which does not match the input file.', [
+          '@germplasm_name' => $record->getValue('stock.name'),
           '@accession' => $accession_number,
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // 3. Check the type_id is of type accession
-      if ($accession_type_id != $record[0]->type_id) {
-        $this->logger->error("A stock already exists for \"@germplasm_name\" but with a type ID of \"@type\" which is not of type \"accession\".", [
+      if ($accession_type_id != $record->getValue('stock.type_id')) {
+        $this->logger->error('A stock already exists for "@germplasm_name" but with a type ID of "@type" which is not of type "accession".', [
           '@germplasm_name' => $germplasm_name,
           '@type' => $accession_type_id,
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // Confirmed that the selected record matches what's in the upload file,
-      // so return the stock_id.
-      return $record[0]->stock_id;
+      return $record->getValue('stock.stock_id');
     }
-    // Confirmed that a stock record doesn't yet exist, so now we create one.
-    else {
-      $values = [
-        'organism_id' => $organism_id,
-        'name' => $germplasm_name,
-        'uniquename' => $accession_number,
-        'type_id' => $accession_type_id,
-      ];
 
-      $this->logger->notice("Inserting \"@germplasm_name\".", ['@germplasm_name' => $germplasm_name]);
-
-      $result = $this->chado_connection->insert('1:stock')
-        ->fields($values)
-        ->execute();
-
-      // If the primary key is available, then the insert worked and we can
-      // return it.
-      if ($result) {
-        return $result;
-      }
-      else {
-        $this->logger->error("Insertion of \"@germplasm_name\" failed.", ['@germplasm_name' => $germplasm_name]);
-        $this->error_tracker = TRUE;
-        return FALSE;
-      }
-    }
+    $this->logger->notice('Inserting "@germplasm_name".', ['@germplasm_name' => $germplasm_name]);
+    $stock = $this->stock_buddy->insertStock([
+      'stock.organism_id' => $organism_id,
+      'stock.name' => $germplasm_name,
+      'stock.uniquename' => $accession_number,
+      'stock.type_id' => $accession_type_id,
+    ]);
+    return $stock->getValue('stock.stock_id');
   }
 
   /**
@@ -736,10 +1253,17 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     // Check if the external database exists in chado.db
     // If not, report an error
     // -------------------------------------------------
-    $db_query = $this->chado_connection->select('1:db', 'db')
-      ->fields('db', ['db_id']);
-    $db_query->condition('db.name', $external_database, '=');
-    $db_record = $db_query->execute()->fetchAll();
+    try {
+      $db_record = $this->dbxref_buddy->getDb(['db.name' => $external_database]);
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Unable to look up external database "@external_db": @message', [
+        '@external_db' => $external_database,
+        '@message' => $e->getMessage(),
+      ]);
+      $this->error_tracker = TRUE;
+      return FALSE;
+    }
 
     if (count($db_record) >= 2) {
       $this->logger->error("Found more than one db ID for \"@external_db\".", ['@external_db' => $external_database]);
@@ -754,17 +1278,27 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     }
 
     // Confirmed that a single record of this external database exists.
-    $db_id = $db_record[0]->db_id;
+    $db_id = $db_record[0]->getValue('db.db_id');
 
     // -------------------------------------------------
     // Check if the dbxref for this stock already exists
     // If not, insert it
     // -------------------------------------------------
-    $dbx_query = $this->chado_connection->select('1:dbxref', 'dbx')
-      ->fields('dbx', ['dbxref_id']);
-    $dbx_query->condition('dbx.accession', $accession_number, '=')
-      ->condition('dbx.db_id', $db_id, '=');
-    $dbx_record = $dbx_query->execute()->fetchAll();
+    try {
+      $dbx_record = $this->dbxref_buddy->getDbxref([
+        'dbxref.accession' => $accession_number,
+        'dbxref.db_id' => $db_id,
+      ]);
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Unable to look up accession "@accession" in external database "@external_db": @message', [
+        '@accession' => $accession_number,
+        '@external_db' => $external_database,
+        '@message' => $e->getMessage(),
+      ]);
+      $this->error_tracker = TRUE;
+      return FALSE;
+    }
 
     if (count($dbx_record) >= 2) {
       $this->logger->error("Found more than one dbxref ID for \"@accession\".", ['@accession' => $accession_number]);
@@ -772,69 +1306,63 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
       return FALSE;
     }
     elseif (count($dbx_record) == 1) {
-      $dbxref_id = $dbx_record[0]->dbxref_id;
+      $dbxref_id = $dbx_record[0]->getValue('dbxref.dbxref_id');
     }
-    // Couldn't find the dbxref_id for this accession, so insert it.
-    else {
-      $values = [
-        'db_id' => $db_id,
-        'accession' => $accession_number,
-      ];
-      $result = $this->chado_connection->insert('1:dbxref')
-        ->fields($values)
-        ->execute();
-
-      // If the primary key is not available, then the insert failed.
-      if (!$result) {
-        $this->logger->error("Insertion of \"@accession\" into chado.dbxref failed.", ['@accession' => $accession_number]);
-        $this->error_tracker = TRUE;
-        return FALSE;
-      }
-      else {
-        $dbxref_id = $result;
-      }
-    }
-
-    // ------------------------------------------------------------------------
-    // Update the stock table to include the dbxref_id
-    // After making sure a different one doesn't already exist (throw an error)
-    // ------------------------------------------------------------------------
-    $stock_query = $this->chado_connection->select('1:stock', 's')
-      ->fields('s', ['dbxref_id']);
-    $stock_query->condition('s.stock_id', $stock_id, '=');
-    $stock_record = $stock_query->execute()->fetchAll();
-
-    if ($stock_record[0]->dbxref_id == "") {
-      $update_stock = $this->chado_connection->update('1:stock')
-        ->fields(['dbxref_id' => $dbxref_id])
-        ->condition('stock_id', $stock_id, '=')
-        ->execute();
-
-      // Since update queries return the number of rows affected, check that
-      // only one row was changed.
-      if ($update_stock != 1) {
-        $this->logger->error("An attempt to update the dbxref_id of \"@stock\" reported that \"@number\" rows were affected.", [
-          '@stock' => $accession_number,
-          '@number' => $update_stock,
+    try {
+      $stock_records = $this->stock_buddy->getStock(['stock.stock_id' => $stock_id]);
+      if (count($stock_records) !== 1) {
+        $this->logger->error('Expected one stock with ID "@stock", found @count.', [
+          '@stock' => $stock_id,
+          '@count' => count($stock_records),
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      else {
-        return $dbxref_id;
+      $stock_record = $stock_records[0];
+      $existing_dbxref_id = $stock_record->getValue('stock.dbxref_id');
+
+      if ($existing_dbxref_id && $existing_dbxref_id != $dbxref_id) {
+        $this->logger->error("There is already a primary dbxref_id for stock ID \"@stock\" that does not match the external database and accession provided in the file (@external_db:@accession).", [
+          '@stock' => $stock_id,
+          '@external_db' => $external_database,
+          '@accession' => $accession_number,
+        ]);
+        $this->error_tracker = TRUE;
+        return FALSE;
       }
+
+      if (!$existing_dbxref_id) {
+        $conditions = [
+          'stock.stock_id' => $stock_id,
+          'stock.organism_id' => $stock_record->getValue('stock.organism_id'),
+          'stock.type_id' => $stock_record->getValue('stock.type_id'),
+        ];
+        $values = count($dbx_record) === 1
+          ? ['dbxref.dbxref_id' => $dbxref_id]
+          : [
+            'db.name' => $external_database,
+            'dbxref.accession' => $accession_number,
+          ];
+        $updated_stock = $this->stock_buddy->updateStock($values, $conditions);
+        if (!$updated_stock) {
+          $this->logger->error('Unable to attach accession "@accession" to stock ID "@stock".', [
+            '@accession' => $accession_number,
+            '@stock' => $stock_id,
+          ]);
+          $this->error_tracker = TRUE;
+          return FALSE;
+        }
+        return $updated_stock->getValue('stock.dbxref_id');
+      }
+
+      return $existing_dbxref_id;
     }
-    // Otherwise, the correct dbxref_id might already be set,
-    // so we're good to go.
-    elseif ($stock_record[0]->dbxref_id == $dbxref_id) {
-      return $dbxref_id;
-    }
-    // OR, it is something entirely different - so report an error.
-    else {
-      $this->logger->error("There is already a primary dbxref_id for stock ID \"@stock\" that does not match the external database and accession provided in the file (@external_db:@accession).", [
-        '@stock' => $stock_id,
+    catch (\Exception $e) {
+      $this->logger->error('Unable to attach dbxref for "@external_db:@accession" to stock ID "@stock": @message', [
         '@external_db' => $external_database,
         '@accession' => $accession_number,
+        '@stock' => $stock_id,
+        '@message' => $e->getMessage(),
       ]);
       $this->error_tracker = TRUE;
       return FALSE;
@@ -1060,56 +1588,31 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
         // ------------------------------------------------------------------------
         $stock_relationship_type_id = $this->getCvterm('stock_relationship_type_synonym');
 
-        $stock_query = $this->chado_connection->select('1:stock', 'st')
-          ->fields('st', ['stock_id'])
-          ->condition('st.name', $synonym, '=')
-          ->condition('st.organism_id', $organism_id, '=');
-        $stock_record = $stock_query->execute()->fetchAll();
+        $stock_record = $this->stock_buddy->getStock([
+          'stock.name' => $synonym,
+          'stock.organism_id' => $organism_id,
+        ]);
 
         // Make sure there aren't 2 or more records.
         if (count($stock_record) >= 2) {
           $this->logger->notice("Found more than one match for synonym name \"@synonym\" in chado.stock.", ['@synonym' => $synonym]);
         }
         elseif (count($stock_record) == 1) {
-          // Query the stock_relationship table to see if this relationship
-          // already exists.
-          $stock_id_of_synonym = $stock_record[0]->stock_id;
-          $stock_relationship_query = $this->chado_connection->select('1:stock_relationship', 'str')
-            ->fields('str', ['stock_relationship_id'])
-            ->condition('str.subject_id', $stock_id_of_synonym, '=')
-            ->condition('str.object_id', $stock_id, '=')
-            ->condition('type_id', $stock_relationship_type_id, '=');
-          $stock_relationship_record = $stock_relationship_query->execute()->fetchAll();
-          // If 2+ relationships exist, then report an error.
-          if (count($stock_relationship_record) >= 2) {
-            $this->logger->error("Found more than one stock relationship for synonym name \"@synonym\" and stock ID \"@stock\" in chado.stock_relationship.", [
+          try {
+            $this->stock_buddy->relateStock(
+              ['buddy_record' => $stock_record[0]],
+              ['stock.stock_id' => $stock_id],
+              ['cvterm.cvterm_id' => $stock_relationship_type_id],
+            );
+          }
+          catch (\Exception $e) {
+            $this->logger->error('Unable to relate synonym stock "@synonym" to stock ID "@stock": @message', [
               '@synonym' => $synonym,
               '@stock' => $stock_id,
+              '@message' => $e->getMessage(),
             ]);
             $this->error_tracker = TRUE;
             return FALSE;
-          }
-          // If 1 result, carry on.
-          // If no results, create the stock relationship.
-          if (count($stock_relationship_record) == 0) {
-            $values = [
-              'subject_id' => $stock_id_of_synonym,
-              'type_id' => $stock_relationship_type_id,
-              'object_id' => $stock_id,
-            ];
-            $result = $this->chado_connection->insert('1:stock_relationship')
-              ->fields($values)
-              ->execute();
-
-            // If the primary key is not available, then the insert failed.
-            if (!$result) {
-              $this->logger->error("Insertion of stock ID \"@stock\" and stock ID of its synonym \"@sid_synonym\" into chado.stock_relationship failed.", [
-                '@stock' => $stock_id,
-                '@sid_synonym' => $stock_id_of_synonym,
-              ]);
-              $this->error_tracker = TRUE;
-              return FALSE;
-            }
           }
         }
         else {
@@ -1138,7 +1641,9 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    * @see TripalImporter::formSubmit()
    */
   public function formSubmit($form, &$form_state) {
-
+    // Display successful message to user if file import was without any error.
+    $this->service_Messenger
+      ->addStatus($this->t('<b>Your file import was successful and a Job Process Request has been created to securely save your data.</b>'));
   }
 
   /**

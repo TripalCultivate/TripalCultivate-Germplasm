@@ -3,6 +3,7 @@
 namespace Drupal\Tests\trpcultivate_germplasm\Kernel\TripalImporter;
 
 use Drupal\trpcultivate_germplasm\Plugin\TripalImporter\GermplasmAccessionImporter;
+use Drupal\tripal_chado\Database\ChadoConnection;
 use Drupal\tripal\Services\TripalLogger;
 use Drupal\Tests\tripal_chado\Kernel\ChadoTestKernelBase;
 use Drupal\Tests\user\Traits\UserCreationTrait;
@@ -58,9 +59,9 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   /**
    * The database connection to the test Chado schema.
    *
-   * @var \Drupal\Core\Database\Connection
+   * @var \Drupal\tripal_chado\Database\ChadoConnection
    */
-  protected $connection;
+  protected ChadoConnection $chado_connection;
 
   /**
    * The logger service.
@@ -110,7 +111,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     \Drupal::state()->set('is_a_test_environment', TRUE);
 
     // Open connection to Chado.
-    $this->connection = $this->getTestSchema(ChadoTestKernelBase::PREPARE_TEST_CHADO);
+    $this->chado_connection = $this->getTestSchema(ChadoTestKernelBase::PREPARE_TEST_CHADO);
 
     // Ensure we can access file_managed related functionality from Drupal.
     // ... users need access to system.action config?
@@ -149,10 +150,12 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       [],
       'trpcultivate-germplasm-accession',
       $this->definitions,
-      $this->connection,
+      $this->chado_connection,
       $container->get('tripal_chado.chado_buddy'),
+      $container->get('plugin.manager.trpcultivate_validator'),
       $this->config_factory,
       $container->get('trpcultivate.template_generator'),
+      $container->get('entity_type.manager'),
       $container->get('renderer'),
       $container->get('messenger'),
       $container->get('tripal.logger'),
@@ -177,7 +180,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
 
     // Insert our organism.
     $subtaxa_cvterm_id = $this->importer->getCVterm('subtaxa');
-    $this->organism_id = $this->connection->insert('1:organism')
+    $this->organism_id = $this->chado_connection->insert('1:organism')
       ->fields([
         'genus' => 'Tripalus',
         'species' => 'databasica',
@@ -187,7 +190,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       ->execute();
 
     // Insert an external db.
-    $this->connection->insert('1:db')
+    $this->chado_connection->insert('1:db')
       ->fields([
         'name' => 'TestDB',
       ])
@@ -202,10 +205,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunSimple() {
 
-    $simple_example_file = __DIR__ . '/../../../Fixtures/simple_example.txt';
+    $simple_example_file = __DIR__ . '/../../../Fixtures/simple_example.tsv';
 
     $genus = 'Tripalus';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
     $file_details = ['file_local' => $simple_example_file];
 
     $this->importer->createImportJob($run_args, $file_details);
@@ -216,7 +219,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     $this->assertStringContainsString('Inserting "Test2".', $printed_output, "Did not get the expected output when running the run() method on simple_example.txt.");
 
     // Now check the db for our 2 new stocks.
-    $stock_query = $this->connection->select('1:stock', 's')
+    $stock_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['organism_id', 'name', 'uniquename', 'type_id']);
     $stock_record = $stock_query->execute()->fetchAll();
 
@@ -232,13 +235,13 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     $this->assertEquals($stock_record[1]->type_id, 9, "The inserted type_id and the selected type_id for stock Test2 don't match.");
 
     // Make sure that the stockprop and synonyms table are empty.
-    $stockprop_count_query = $this->connection->select('1:stockprop', 'sp')
+    $stockprop_count_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $stockprop_count_query, "The row count of the stockprop table is not empty, despite there be no stock properties to insert from simple_example.txt.");
+    $this->assertEquals(0, $stockprop_count_query, "The row count of the stockprop table is not empty, despite there be no stock properties to insert from simple_example.tsv.");
 
-    $synonym_count_query = $this->connection->select('1:synonym', 'syn')
+    $synonym_count_query = $this->chado_connection->select('1:synonym', 'syn')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $synonym_count_query, "The row count of the synonym table is not empty, despite there be no syonyms to insert from simple_example.txt.");
+    $this->assertEquals(0, $synonym_count_query, "The row count of the synonym table is not empty, despite there be no syonyms to insert from simple_example.tsv.");
   }
 
   /**
@@ -249,10 +252,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunMissing() {
 
-    $problem_example_file = __DIR__ . '/../../../Fixtures/missing_required_example.txt';
+    $problem_example_file = __DIR__ . '/../../../Fixtures/missing_required_example.tsv';
 
     $genus = 'Tripalus';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
     $file_details = ['file_local' => $problem_example_file];
 
     $this->importer->createImportJob($run_args, $file_details);
@@ -270,13 +273,13 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     }
     $printed_output = ob_get_clean();
     $this->assertTrue($exception_caught, 'Did not catch exception that should have occurred due to missing required columns.');
-    $this->assertStringContainsString('Column 2 is required and cannot be empty for line # 7', $printed_output, "Did not get the expected output regarding line #7 when running the run() method on missing_required_example.txt.");
-    $this->assertStringContainsString('Insufficient number of columns detected (<4) for line # 8', $printed_output, "Did not get the expected output regarding line #8 when running the run() method on missing_required_example.txt.");
+    $this->assertStringContainsString('Column 2 is required and cannot be empty for line # 7', $printed_output, "Did not get the expected output regarding line #7 when running the run() method on missing_required_example.tsv.");
+    $this->assertStringContainsString('Insufficient number of columns detected (<4) for line # 8', $printed_output, "Did not get the expected output regarding line #8 when running the run() method on missing_required_example.tsv.");
 
     // Double check that neither germplasm made it to the database.
-    $stock_count_query = $this->connection->select('1:stock', 's')
+    $stock_count_query = $this->chado_connection->select('1:stock', 's')
       ->countQuery()->execute()->fetchField();
-    $this->assertEquals(0, $stock_count_query, "The row count of the stock table is not empty, despite expecting to skip stocks in missing_required_example.txt.");
+    $this->assertEquals(0, $stock_count_query, "The row count of the stock table is not empty, despite expecting to skip stocks in missing_required_example.tsv.");
   }
 
   /**
@@ -287,10 +290,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   #[Group('germ_accession_importer')]
   public function testGermplasmAccessionImporterRunComplex() {
 
-    $complex_example_file = __DIR__ . '/../../../Fixtures/props_syns_example.txt';
+    $complex_example_file = __DIR__ . '/../../../Fixtures/props_syns_example.tsv';
 
     $genus = 'Tripalus';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
     $file_details = ['file_local' => $complex_example_file];
 
     $stock_type_id = $this->importer->getCVterm('accession');
@@ -301,7 +304,7 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     // --------------------------------------------------------------------
     // 1. Insert one of the synonyms in our test file into the database as
     // a stock. This way we can ensure a stock_relationship record is created.
-    $stock_id_of_synonym = $this->connection->insert('1:stock')
+    $stock_id_of_synonym = $this->chado_connection->insert('1:stock')
       ->fields([
         'organism_id' => $this->organism_id,
         'name' => 'synonym2',
@@ -315,23 +318,23 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     ob_start();
     tripal_run_importer_run($this->importer, $this->logger);
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('Inserting "Test5".Synonym "synonym1" was not found in the stock table, so no stock_relationship was made with stock ID "2".Synonym "synonym3" was not found in the stock table, so no stock_relationship was made with stock ID "2".', $printed_output, "Did not get the expected output regarding synonyms when running the run() method on props_syns_example.txt.");
+    $this->assertStringContainsString('Inserting "Test5".Synonym "synonym1" was not found in the stock table, so no stock_relationship was made with stock ID "2".Synonym "synonym3" was not found in the stock table, so no stock_relationship was made with stock ID "2".', $printed_output, "Did not get the expected output regarding synonyms when running the run() method on props_syns_example.tsv.");
 
     // --------------------------------------------------------------------
     // 2. Check that the stock properties inserted correctly
     // Count the number of stock properties in the database.
-    $stockprop_count_query = $this->connection->select('1:stockprop', 'sp')
+    $stockprop_count_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals(2, $stockprop_count_query, "The row count of the stockprop table after inserting 2 stock properties values is not correct.");
 
     // Grab the stock ID.
-    $stock_query = $this->connection->select('1:stock', 's')
+    $stock_query = $this->chado_connection->select('1:stock', 's')
       ->fields('s', ['stock_id'])
       ->condition('name', 'Test5');
     $stock_record = $stock_query->execute()->fetchAll();
     $stock_id = $stock_record[0]->stock_id;
 
-    $stockprop_query = $this->connection->select('1:stockprop', 'sp')
+    $stockprop_query = $this->chado_connection->select('1:stockprop', 'sp')
       ->fields('sp', ['stock_id', 'type_id', 'value']);
     $stockprop_records = $stockprop_query->execute()->fetchAll();
     $this->assertEquals($stockprop_records[0]->stock_id, $stock_id, 'The inserted stock_id and the existing stock_id for the first stockprop does not match for stock Test5.');
@@ -344,21 +347,21 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     // --------------------------------------------------------------------
     // 3. Check on our synonyms
     // Count number of synonyms in the synonym table.
-    $synonym_count_query = $this->connection->select('1:synonym', 'sy')
+    $synonym_count_query = $this->chado_connection->select('1:synonym', 'sy')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals(3, $synonym_count_query, "Expected there to be 3 synonyms in the synonym table after inserting stock Test5.");
 
     // Count the number of records in stock_synonym.
-    $stock_synonym_count_query = $this->connection->select('1:stock_synonym', 'ssy')
+    $stock_synonym_count_query = $this->chado_connection->select('1:stock_synonym', 'ssy')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals(3, $stock_synonym_count_query, "Expected there to be 3 records in the stock_synonym table after inserting stock Test5.");
 
     // Count the number of records in stock_relationship.
-    $stock_relationship_count_query = $this->connection->select('1:stock_relationship', 'sr')
+    $stock_relationship_count_query = $this->chado_connection->select('1:stock_relationship', 'sr')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals(1, $stock_relationship_count_query, "Expected there to be 1 record in the stock_relationship table after inserting stock Test5.");
 
-    $stock_relationship_query = $this->connection->select('1:stock_relationship', 'sr')
+    $stock_relationship_query = $this->chado_connection->select('1:stock_relationship', 'sr')
       ->fields('sr', ['subject_id', 'object_id', 'type_id', 'value']);
     $stock_relationship_record = $stock_relationship_query->execute()->fetchAll();
     $this->assertEquals($stock_relationship_record[0]->subject_id, $stock_id_of_synonym, 'The subject ID of the stock_relationship that was inserted is not the expected stock ID of synonym2');
@@ -378,10 +381,10 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
   public function testGermplasmAccessionImporterRunIncomplete() {
 
     // Test for a non-existant file.
-    $non_existant_file = __DIR__ . '/does_not_exist.txt';
+    $non_existant_file = __DIR__ . '/does_not_exist.tsv';
 
     $genus = 'Sally';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
     $file_details = ['file_local' => $non_existant_file];
 
     $this->importer->createImportJob($run_args, $file_details);
@@ -394,14 +397,14 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
     catch (\Exception $e) {
       $exception_caught = TRUE;
     }
-    $this->assertStringContainsString("File does not exist:", $e->getMessage(), "Expected an exception message that file \"does_not_exist.txt\", does not, in fact, exist.");
+    $this->assertStringContainsString("File does not exist:", $e->getMessage(), "Expected an exception message that file \"does_not_exist.tsv\", does not, in fact, exist.");
     $this->assertTrue($exception_caught, "Did not catch exception for a non-existant file as input.");
 
-    $incomplete_example_file = __DIR__ . '/../../../Fixtures/incomplete_example.txt';
+    $incomplete_example_file = __DIR__ . '/../../../Fixtures/incomplete_example.tsv';
 
     // Test for a non-existant organism.
     $genus = 'Sally';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
     $file_details = ['file_local' => $incomplete_example_file];
 
     $this->importer->createImportJob($run_args, $file_details);
@@ -416,14 +419,14 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       $exception_caught = TRUE;
     }
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('The genus "Tripalus" from the scientific name "Tripalus databasica subspecies chadoii" does not match the selected genus "Sally".', $printed_output, "Expected an error that an organism in the file 'incomplete_example.txt' could not be found in the database.");
+    $this->assertStringContainsString('The genus "Tripalus" from the scientific name "Tripalus databasica subspecies chadoii" does not match the selected genus "Sally".', $printed_output, "Expected an error that an organism in the file 'incomplete_example.tsv' could not be found in the database.");
     $this->assertTrue($exception_caught, "Did not catch exception for trying to insert germplasm with a non-existant organism.");
 
     // Test for existing organism, but try to enter 2 germplasm with the same
     // name but separate accession numbers.
-    // Note: File used is still incomplete_example.txt.
+    // Note: File used is still incomplete_example.tsv.
     $genus = 'Tripalus';
-    $run_args = ['genus_name' => $genus, 'schema_name' => $this->testSchemaName];
+    $run_args = ['genus' => $genus, 'schema_name' => $this->testSchemaName];
 
     $this->importer->createImportJob($run_args, $file_details);
     $this->importer->prepareFiles();
@@ -437,12 +440,12 @@ class GermplasmAccessionImporterRunTest extends ChadoTestKernelBase {
       $exception_caught = TRUE;
     }
     $printed_output = ob_get_clean();
-    $this->assertStringContainsString('A stock already exists for accession "T1" but with a germplasm name of "Test1" which does not match the input file.', $printed_output, "Expected an error that a stock accession 'T1' already exists in the file 'incomplete_example.txt'");
+    $this->assertStringContainsString('A stock already exists for accession "T1" but with a germplasm name of "Test1" which does not match the input file.', $printed_output, "Expected an error that a stock accession 'T1' already exists in the file 'incomplete_example.tsv'");
     $this->assertTrue($exception_caught, "Did not catch exception for trying to insert duplicate stock accession numbers.");
 
     // Now query stock table to ensure the database transaction was
     // successfully rolled back.
-    $stock_count_query = $this->connection->select('1:stock', 's')
+    $stock_count_query = $this->chado_connection->select('1:stock', 's')
       ->countQuery()->execute()->fetchField();
     $this->assertEquals(0, $stock_count_query, 'The chado.stock table is not empty despite a database rollback being triggered by an error.');
   }
