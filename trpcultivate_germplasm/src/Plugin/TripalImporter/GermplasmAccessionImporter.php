@@ -16,6 +16,8 @@ use Drupal\tripal\Services\TripalLogger;
 use Drupal\tripal\TripalBackendPublish\PluginManager\TripalBackendPublishManager;
 use Drupal\tripal\TripalImporter\Attribute\TripalImporter;
 use Drupal\tripal_chado\ChadoBuddy\PluginManagers\ChadoBuddyPluginManager;
+use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy;
+use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy;
 use Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoOrganismBuddy;
 use Drupal\trpcultivate\Plugin\Validators\ValidDataFile;
 use Drupal\trpcultivate\Plugin\Validators\EmptyCell;
@@ -149,6 +151,20 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    * @var Drupal\tripal_chado\ChadoBuddy\PluginManagers\ChadoBuddyPluginManager
    */
   protected ChadoBuddyPluginManager $buddy_manager;
+
+  /**
+   * An instance of the stock Chado Buddy.
+   *
+   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoStockBuddy
+   */
+  protected ChadoStockBuddy $stock_buddy;
+
+  /**
+   * An instance of the dbxref Chado Buddy.
+   *
+   * @var \Drupal\tripal_chado\Plugin\ChadoBuddy\ChadoDbxrefBuddy
+   */
+  protected ChadoDbxrefBuddy $dbxref_buddy;
 
   /**
    * An instance of the organism Chado Buddy.
@@ -337,6 +353,8 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     $this->config_factory = $config_factory;
     $this->buddy_manager = $buddy_manager;
     $this->service_validatorPluginManager = $service_validatorPluginManager;
+    $this->stock_buddy = $this->buddy_manager->createInstance('chado_stock_buddy', []);
+    $this->dbxref_buddy = $this->buddy_manager->createInstance('chado_dbxref_buddy', []);
     $this->organism_buddy = $this->buddy_manager->createInstance('chado_organism_buddy', []);
     $this->service_entityTypeManager = $service_entityTypeManager;
     $this->service_FileTemplate = $service_FileTemplate;
@@ -1068,7 +1086,8 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
         // STEP 1: Pull out the organism ID for the current germplasm.
         $organism_id = $this->getOrganismId($scientific_name);
 
-        // STEP 2: Check/Insert this germplasm into the Chado stock table.
+        // STEP 2: Check/insert this germplasm into the Chado stock table.
+        $stock_id = NULL;
         if ($organism_id) {
           $stock_id = $this->getStockId($germplasm_name, $accession_number, $organism_id);
         }
@@ -1135,10 +1154,7 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
   }
 
   /**
-   * Checks if a stock exists in Chado.
-   *
-   * If the stock does not exist, insert it and returns the primary
-   * key in the stock table. If the stock already exists, logs an error.
+   * Checks if a stock exists in Chado, and inserts it if it does not.
    *
    * @param string $germplasm_name
    *   The name of the germplasm.
@@ -1148,117 +1164,72 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
    *   The primary key of the stock's organism in the organism table.
    *
    * @return int|false
-   *   The value of the primary key for the stock record in Chado. If the stock
-   *   already exists and does not match the accession number or type, or it
-   *   cannot be inserted, then FALSE is returned.
+   *   The stock ID, or FALSE if an existing stock conflicts with the input.
    */
   public function getStockId($germplasm_name, $accession_number, $organism_id) {
-
     $accession_type_id = $this->getCvterm('accession');
-
-    // First query the stock table:
-    // 1. Using a regular condition to ensure the organism_id is a match
-    // 2. Create an OR condition group to look for records that match germplasm
-    //    name OR the uniquename. Since the unique constraint is
-    //    organism_id/uniquename/type_id, we have to make sure this combo
-    //    doesn't already exist with a different germplasm name.
-    $query = $this->chado_connection->select('1:stock', 's')
-      ->fields('s', ['stock_id', 'name', 'uniquename', 'type_id'])
-      ->condition('s.organism_id', $organism_id, '=');
-
-    $orGroup = $query->orConditionGroup()
-      ->condition('s.name', $germplasm_name, '=')
-      ->condition('s.uniquename', $accession_number, '=');
-
-    // Now add the OR condition group to the query.
-    $query->condition($orGroup);
-    $record = $query->execute()->fetchAll();
-
-    // We may have retrieved 1+ records that share the germplasm name and/or 1+
-    // records that share the accession_number. In this case, throw an error
-    // since there's no way to enter a new record with a unique
-    // organism_id/uniquename/type_id combo in this scenario.
-    if (count($record) >= 2) {
-      $stock_string_array = [];
-      foreach ($record as $stock_hit) {
-        $stock_string = $stock_hit->name . " (uniquename=" . $stock_hit->uniquename . "; stock_id=" . $stock_hit->stock_id . ")";
-        array_push($stock_string_array, $stock_string);
+    $records_by_id = [];
+    foreach ([
+      ['stock.organism_id' => $organism_id, 'stock.name' => $germplasm_name],
+      ['stock.organism_id' => $organism_id, 'stock.uniquename' => $accession_number],
+    ] as $conditions) {
+      foreach ($this->stock_buddy->getStock($conditions) as $record) {
+        $records_by_id[$record->getValue('stock.stock_id')] = $record;
       }
+    }
+    $records = array_values($records_by_id);
 
-      $this->logger->error("Found more than one stock ID for \"@germplasm_name\" and/or \"@accession\". The existing stocks are: @stock_list", [
+    if (count($records) > 1) {
+      $stock_list = [];
+      foreach ($records as $record) {
+        $stock_list[] = $record->getValue('stock.name') . ' (uniquename=' . $record->getValue('stock.uniquename') . '; stock_id=' . $record->getValue('stock.stock_id') . ')';
+      }
+      $this->logger->error('Found more than one stock ID for "@germplasm_name" and/or "@accession". The existing stocks are: @stock_list', [
         '@germplasm_name' => $germplasm_name,
         '@accession' => $accession_number,
-        '@stock_list' => implode(", ", $stock_string_array),
+        '@stock_list' => implode(', ', $stock_list),
       ]);
       $this->error_tracker = TRUE;
       return FALSE;
     }
 
-    elseif (count($record) == 1) {
-      // Handle the situation where a stock record exists.
-      // Here we are individually checking that our uniquename, name and type_id
-      // all match what is in the input file. This is to provide an informative
-      // error message if one of these don't match. In the future, we may want
-      // to handle each case differently.
-      // For example, some groups may want to allow the same germplasm name but
-      // a different type_id to be allowed.
-      // 1. Check the uniquename matches the accession_number column in file.
-      if ($accession_number != $record[0]->uniquename) {
-        $this->logger->error("A stock already exists for \"@germplasm_name\" but with an accession of \"@accession\" which does not match the input file.", [
+    if (count($records) === 1) {
+      $record = $records[0];
+      if ($accession_number !== $record->getValue('stock.uniquename')) {
+        $this->logger->error('A stock already exists for "@germplasm_name" but with an accession of "@accession" which does not match the input file.', [
           '@germplasm_name' => $germplasm_name,
-          '@accession' => $record[0]->uniquename,
+          '@accession' => $record->getValue('stock.uniquename'),
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // 2. Check that our germplasm name matches
-      if ($germplasm_name != $record[0]->name) {
-        $this->logger->error("A stock already exists for accession \"@accession\" but with a germplasm name of \"@germplasm_name\" which does not match the input file.", [
-          '@germplasm_name' => $record[0]->name,
+      if ($germplasm_name !== $record->getValue('stock.name')) {
+        $this->logger->error('A stock already exists for accession "@accession" but with a germplasm name of "@germplasm_name" which does not match the input file.', [
+          '@germplasm_name' => $record->getValue('stock.name'),
           '@accession' => $accession_number,
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // 3. Check the type_id is of type accession
-      if ($accession_type_id != $record[0]->type_id) {
-        $this->logger->error("A stock already exists for \"@germplasm_name\" but with a type ID of \"@type\" which is not of type \"accession\".", [
+      if ($accession_type_id != $record->getValue('stock.type_id')) {
+        $this->logger->error('A stock already exists for "@germplasm_name" but with a type ID of "@type" which is not of type "accession".', [
           '@germplasm_name' => $germplasm_name,
           '@type' => $accession_type_id,
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      // Confirmed that the selected record matches what's in the upload file,
-      // so return the stock_id.
-      return $record[0]->stock_id;
+      return $record->getValue('stock.stock_id');
     }
-    // Confirmed that a stock record doesn't yet exist, so now we create one.
-    else {
-      $values = [
-        'organism_id' => $organism_id,
-        'name' => $germplasm_name,
-        'uniquename' => $accession_number,
-        'type_id' => $accession_type_id,
-      ];
 
-      $this->logger->notice("Inserting \"@germplasm_name\".", ['@germplasm_name' => $germplasm_name]);
-
-      $result = $this->chado_connection->insert('1:stock')
-        ->fields($values)
-        ->execute();
-
-      // If the primary key is available, then the insert worked and we can
-      // return it.
-      if ($result) {
-        return $result;
-      }
-      else {
-        $this->logger->error("Insertion of \"@germplasm_name\" failed.", ['@germplasm_name' => $germplasm_name]);
-        $this->error_tracker = TRUE;
-        return FALSE;
-      }
-    }
+    $this->logger->notice('Inserting "@germplasm_name".', ['@germplasm_name' => $germplasm_name]);
+    $stock = $this->stock_buddy->insertStock([
+      'stock.organism_id' => $organism_id,
+      'stock.name' => $germplasm_name,
+      'stock.uniquename' => $accession_number,
+      'stock.type_id' => $accession_type_id,
+    ]);
+    return $stock->getValue('stock.stock_id');
   }
 
   /**
@@ -1282,10 +1253,17 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     // Check if the external database exists in chado.db
     // If not, report an error
     // -------------------------------------------------
-    $db_query = $this->chado_connection->select('1:db', 'db')
-      ->fields('db', ['db_id']);
-    $db_query->condition('db.name', $external_database, '=');
-    $db_record = $db_query->execute()->fetchAll();
+    try {
+      $db_record = $this->dbxref_buddy->getDb(['db.name' => $external_database]);
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Unable to look up external database "@external_db": @message', [
+        '@external_db' => $external_database,
+        '@message' => $e->getMessage(),
+      ]);
+      $this->error_tracker = TRUE;
+      return FALSE;
+    }
 
     if (count($db_record) >= 2) {
       $this->logger->error("Found more than one db ID for \"@external_db\".", ['@external_db' => $external_database]);
@@ -1300,17 +1278,27 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
     }
 
     // Confirmed that a single record of this external database exists.
-    $db_id = $db_record[0]->db_id;
+    $db_id = $db_record[0]->getValue('db.db_id');
 
     // -------------------------------------------------
     // Check if the dbxref for this stock already exists
     // If not, insert it
     // -------------------------------------------------
-    $dbx_query = $this->chado_connection->select('1:dbxref', 'dbx')
-      ->fields('dbx', ['dbxref_id']);
-    $dbx_query->condition('dbx.accession', $accession_number, '=')
-      ->condition('dbx.db_id', $db_id, '=');
-    $dbx_record = $dbx_query->execute()->fetchAll();
+    try {
+      $dbx_record = $this->dbxref_buddy->getDbxref([
+        'dbxref.accession' => $accession_number,
+        'dbxref.db_id' => $db_id,
+      ]);
+    }
+    catch (\Exception $e) {
+      $this->logger->error('Unable to look up accession "@accession" in external database "@external_db": @message', [
+        '@accession' => $accession_number,
+        '@external_db' => $external_database,
+        '@message' => $e->getMessage(),
+      ]);
+      $this->error_tracker = TRUE;
+      return FALSE;
+    }
 
     if (count($dbx_record) >= 2) {
       $this->logger->error("Found more than one dbxref ID for \"@accession\".", ['@accession' => $accession_number]);
@@ -1318,69 +1306,63 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
       return FALSE;
     }
     elseif (count($dbx_record) == 1) {
-      $dbxref_id = $dbx_record[0]->dbxref_id;
+      $dbxref_id = $dbx_record[0]->getValue('dbxref.dbxref_id');
     }
-    // Couldn't find the dbxref_id for this accession, so insert it.
-    else {
-      $values = [
-        'db_id' => $db_id,
-        'accession' => $accession_number,
-      ];
-      $result = $this->chado_connection->insert('1:dbxref')
-        ->fields($values)
-        ->execute();
-
-      // If the primary key is not available, then the insert failed.
-      if (!$result) {
-        $this->logger->error("Insertion of \"@accession\" into chado.dbxref failed.", ['@accession' => $accession_number]);
-        $this->error_tracker = TRUE;
-        return FALSE;
-      }
-      else {
-        $dbxref_id = $result;
-      }
-    }
-
-    // ------------------------------------------------------------------------
-    // Update the stock table to include the dbxref_id
-    // After making sure a different one doesn't already exist (throw an error)
-    // ------------------------------------------------------------------------
-    $stock_query = $this->chado_connection->select('1:stock', 's')
-      ->fields('s', ['dbxref_id']);
-    $stock_query->condition('s.stock_id', $stock_id, '=');
-    $stock_record = $stock_query->execute()->fetchAll();
-
-    if ($stock_record[0]->dbxref_id == "") {
-      $update_stock = $this->chado_connection->update('1:stock')
-        ->fields(['dbxref_id' => $dbxref_id])
-        ->condition('stock_id', $stock_id, '=')
-        ->execute();
-
-      // Since update queries return the number of rows affected, check that
-      // only one row was changed.
-      if ($update_stock != 1) {
-        $this->logger->error("An attempt to update the dbxref_id of \"@stock\" reported that \"@number\" rows were affected.", [
-          '@stock' => $accession_number,
-          '@number' => $update_stock,
+    try {
+      $stock_records = $this->stock_buddy->getStock(['stock.stock_id' => $stock_id]);
+      if (count($stock_records) !== 1) {
+        $this->logger->error('Expected one stock with ID "@stock", found @count.', [
+          '@stock' => $stock_id,
+          '@count' => count($stock_records),
         ]);
         $this->error_tracker = TRUE;
         return FALSE;
       }
-      else {
-        return $dbxref_id;
+      $stock_record = $stock_records[0];
+      $existing_dbxref_id = $stock_record->getValue('stock.dbxref_id');
+
+      if ($existing_dbxref_id && $existing_dbxref_id != $dbxref_id) {
+        $this->logger->error("There is already a primary dbxref_id for stock ID \"@stock\" that does not match the external database and accession provided in the file (@external_db:@accession).", [
+          '@stock' => $stock_id,
+          '@external_db' => $external_database,
+          '@accession' => $accession_number,
+        ]);
+        $this->error_tracker = TRUE;
+        return FALSE;
       }
+
+      if (!$existing_dbxref_id) {
+        $conditions = [
+          'stock.stock_id' => $stock_id,
+          'stock.organism_id' => $stock_record->getValue('stock.organism_id'),
+          'stock.type_id' => $stock_record->getValue('stock.type_id'),
+        ];
+        $values = count($dbx_record) === 1
+          ? ['dbxref.dbxref_id' => $dbxref_id]
+          : [
+            'db.name' => $external_database,
+            'dbxref.accession' => $accession_number,
+          ];
+        $updated_stock = $this->stock_buddy->updateStock($values, $conditions);
+        if (!$updated_stock) {
+          $this->logger->error('Unable to attach accession "@accession" to stock ID "@stock".', [
+            '@accession' => $accession_number,
+            '@stock' => $stock_id,
+          ]);
+          $this->error_tracker = TRUE;
+          return FALSE;
+        }
+        return $updated_stock->getValue('stock.dbxref_id');
+      }
+
+      return $existing_dbxref_id;
     }
-    // Otherwise, the correct dbxref_id might already be set,
-    // so we're good to go.
-    elseif ($stock_record[0]->dbxref_id == $dbxref_id) {
-      return $dbxref_id;
-    }
-    // OR, it is something entirely different - so report an error.
-    else {
-      $this->logger->error("There is already a primary dbxref_id for stock ID \"@stock\" that does not match the external database and accession provided in the file (@external_db:@accession).", [
-        '@stock' => $stock_id,
+    catch (\Exception $e) {
+      $this->logger->error('Unable to attach dbxref for "@external_db:@accession" to stock ID "@stock": @message', [
         '@external_db' => $external_database,
         '@accession' => $accession_number,
+        '@stock' => $stock_id,
+        '@message' => $e->getMessage(),
       ]);
       $this->error_tracker = TRUE;
       return FALSE;
@@ -1606,56 +1588,31 @@ class GermplasmAccessionImporter extends ChadoImporterBase {
         // ------------------------------------------------------------------------
         $stock_relationship_type_id = $this->getCvterm('stock_relationship_type_synonym');
 
-        $stock_query = $this->chado_connection->select('1:stock', 'st')
-          ->fields('st', ['stock_id'])
-          ->condition('st.name', $synonym, '=')
-          ->condition('st.organism_id', $organism_id, '=');
-        $stock_record = $stock_query->execute()->fetchAll();
+        $stock_record = $this->stock_buddy->getStock([
+          'stock.name' => $synonym,
+          'stock.organism_id' => $organism_id,
+        ]);
 
         // Make sure there aren't 2 or more records.
         if (count($stock_record) >= 2) {
           $this->logger->notice("Found more than one match for synonym name \"@synonym\" in chado.stock.", ['@synonym' => $synonym]);
         }
         elseif (count($stock_record) == 1) {
-          // Query the stock_relationship table to see if this relationship
-          // already exists.
-          $stock_id_of_synonym = $stock_record[0]->stock_id;
-          $stock_relationship_query = $this->chado_connection->select('1:stock_relationship', 'str')
-            ->fields('str', ['stock_relationship_id'])
-            ->condition('str.subject_id', $stock_id_of_synonym, '=')
-            ->condition('str.object_id', $stock_id, '=')
-            ->condition('type_id', $stock_relationship_type_id, '=');
-          $stock_relationship_record = $stock_relationship_query->execute()->fetchAll();
-          // If 2+ relationships exist, then report an error.
-          if (count($stock_relationship_record) >= 2) {
-            $this->logger->error("Found more than one stock relationship for synonym name \"@synonym\" and stock ID \"@stock\" in chado.stock_relationship.", [
+          try {
+            $this->stock_buddy->relateStock(
+              ['buddy_record' => $stock_record[0]],
+              ['stock.stock_id' => $stock_id],
+              ['cvterm.cvterm_id' => $stock_relationship_type_id],
+            );
+          }
+          catch (\Exception $e) {
+            $this->logger->error('Unable to relate synonym stock "@synonym" to stock ID "@stock": @message', [
               '@synonym' => $synonym,
               '@stock' => $stock_id,
+              '@message' => $e->getMessage(),
             ]);
             $this->error_tracker = TRUE;
             return FALSE;
-          }
-          // If 1 result, carry on.
-          // If no results, create the stock relationship.
-          if (count($stock_relationship_record) == 0) {
-            $values = [
-              'subject_id' => $stock_id_of_synonym,
-              'type_id' => $stock_relationship_type_id,
-              'object_id' => $stock_id,
-            ];
-            $result = $this->chado_connection->insert('1:stock_relationship')
-              ->fields($values)
-              ->execute();
-
-            // If the primary key is not available, then the insert failed.
-            if (!$result) {
-              $this->logger->error("Insertion of stock ID \"@stock\" and stock ID of its synonym \"@sid_synonym\" into chado.stock_relationship failed.", [
-                '@stock' => $stock_id,
-                '@sid_synonym' => $stock_id_of_synonym,
-              ]);
-              $this->error_tracker = TRUE;
-              return FALSE;
-            }
           }
         }
         else {
