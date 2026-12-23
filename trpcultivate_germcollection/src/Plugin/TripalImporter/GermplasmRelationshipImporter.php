@@ -885,7 +885,7 @@ class GermplasmRelationshipImporter extends ChadoImporterBase implements Contain
    */
   public function importPopulation(array $population) {
     $file = $this->service_entityTypeManager->getStorage('file')->load($population['individuals']);
-    $this->setTotalItems($file->filesize);
+    $this->setTotalItems($file->getSize());
     $this->setItemsHandled(0);
     // Get the mime type which is used to validate the file and split the rows.
     $file_mime_type = $file->getMimeType();
